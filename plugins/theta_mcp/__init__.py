@@ -12,6 +12,7 @@ scripts/sync_mcp_tools.py, so both offer the same tools under the same approval 
   ide_tools/         the tools (generated: do not edit)
   project_config.py  environment variables for terminals, the workspace's .mcp.json, the fixed address
   harnesses.py       each agent's own config file (Claude Code, pi, opencode, Cursor, Codex, Antigravity)
+  daemon.py          the same server without a window, for ThetaIDE's daemon (approvals through its TUI)
 """
 
 from __future__ import annotations
@@ -56,18 +57,20 @@ class ThetaMCPPlugin(Plugin):
         context.register_command(
             command_id="theta_mcp.start",
             title="MCP: Start the ThetaIDE MCP server",
-            callback=self.start,
+            callback=lambda: self.start(),  # a Qt signal's `checked` must not land in `remember`
             keywords=("mcp", "server", "claude", "codex", "agent", "tools", "start"),
             detail="Let Claude Code and other agents in the terminal use ThetaIDE's tools",
         )
         context.register_command(
             command_id="theta_mcp.stop",
             title="MCP: Stop the ThetaIDE MCP server",
-            callback=self.stop,
+            callback=lambda: self.stop(),
             keywords=("mcp", "server", "stop"),
         )
         if context.get_setting("enabled", False):
             self.start()
+        elif project_config.take_autostart():  # e.g. ThetaIDE's TUI launched this session for its server
+            self.start(remember=False)
 
     # ── The server ─────────────────────────────────────────────────────────
 
@@ -99,12 +102,18 @@ class ThetaMCPPlugin(Plugin):
             arguments = {**arguments, "timeout_minutes": capped_wait(arguments.get("timeout_minutes"))}
         return self.host.call_tool(name, arguments, who)
 
-    def start(self) -> bool:
+    def start(self, remember: bool = True) -> bool:
+        """Start the server. `remember` keeps it on across restarts (the command and the settings page)."""
         if self.context is None:
             return False
         if self.server is not None:
             self._announce(f"The MCP server is already running at {self.server.url}.")
             return True
+        daemon = project_config.running_server(self.token_folder, self.workspace())
+        if daemon is not None and daemon.get("kind") == "daemon":
+            # The daemon serves this workspace's tools already (and keeps them across window restarts).
+            self._announce(f"The ThetaIDE daemon serves this workspace's tools at {daemon.get('url')}; agents use it.")
+            return False
         fixed = self.fixed_address()
         port = self.fixed_port() if fixed else int(self.context.get_setting("port", 0) or 0)
         token = project_config.fixed_token(self.token_folder) if fixed else None
@@ -117,8 +126,13 @@ class ThetaMCPPlugin(Plugin):
             return False
         self.server = server
         project_config.export(server.url, server.token)
+        try:
+            project_config.announce(self.token_folder, self.workspace(), server.url, server.token)
+        except OSError as exc:
+            self.context.log(f"Programs outside ThetaIDE (its TUI) will not find the MCP server: {exc}")
         self.configure_agents()
-        self.context.set_setting("enabled", True)
+        if remember:
+            self.context.set_setting("enabled", True)
         self._announce(f"MCP server running at {server.url}. Open a new terminal and start your agent there.")
         return True
 
@@ -190,6 +204,8 @@ class ThetaMCPPlugin(Plugin):
             self.server.stop()
             self.server = None
             project_config.unexport()
+            if self.context is not None:
+                project_config.withdraw(self.token_folder, self.workspace())
             if self.context is not None:
                 self._announce("MCP server stopped.")
         if remember and self.context is not None:

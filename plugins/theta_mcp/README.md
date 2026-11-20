@@ -78,7 +78,7 @@ Any MCP client that supports the Streamable HTTP transport can connect. Inside a
 
 ## Long waits
 
-Most MCP clients give up on a tool call after 60 seconds (pi's adapter and Codex by default). So one `wait_for_runs` call waits at most 50 seconds. If runs are still going, its reply says so, and the agent calls it again.
+Most MCP clients give up on a tool call after 60 seconds (pi's adapter and Codex by default). So one `wait_for_runs` call waits at most 50 seconds. If runs are still going, its reply says so, and the agent calls it again. The tool's description over MCP states this limit, so agents don't read `finished: false` as a stuck run. A run with several seeds trains them one after another, so a two-seed run usually takes two or more calls.
 
 ## Approvals
 
@@ -104,3 +104,19 @@ Reading needs no approval. Anything that changes the workspace or starts compute
 - `__init__.py`: the plugin: commands, settings, starting and stopping the server, and writing agents' config files.
 
 Tests: `QT_QPA_PLATFORM=offscreen python -m pytest plugins/theta_mcp` from theta-plugins. They include the real HTTP server, chunked request bodies (which Claude Code sends), token, host and origin checks, and the `.mcp.json` merge.
+
+## Dashboards and the activity feed
+
+Besides MCP, the server answers `GET /mcp/activity?since=<seq>&wait=<seconds>` with the same token. It returns a log of every client's sessions and tool calls, with arguments and results cut short. ThetaIDE's TUI (`tui/` in the ThetaIDE repository) uses it to show what agents are doing. `GET /mcp/activity/call?call=<n>`, with the same token, returns one of the last 100 calls with its whole arguments and result (up to 200,000 characters), for a closer look.
+
+While the server runs, it also writes `servers/<id>.json` to ThetaIDE's user config folder (readable only by you). The file holds the workspace, address and token, so programs outside ThetaIDE's terminals can find the server. It is removed when the server stops. Starting ThetaIDE with `THETA_MCP_AUTOSTART=1` turns the server on for that session only.
+
+## Running without the window
+
+`python -m frontend.daemon --workspace <dir>` (from a ThetaIDE checkout) serves the same tools from a background process with no window, using `daemon.py`, which the manifest declares as the plugin's `headless` capability. The daemon is a generic host: it serves every installed plugin with such a capability that is turned on (or those named with `--plugin`), and this plugin adds its own `--port` and `--agent` options to its command line. With no window there are no dialogs, so the daemon sends each change to `/mcp/approvals` instead. A dashboard such as ThetaIDE's TUI decides it there using a separate approver token from the daemon's `servers/<id>.json`; agents never get that token. A change nobody answers within 15 minutes is rejected. While the daemon serves a workspace, a ThetaIDE window for that workspace leaves its own server off.
+
+## Whole curves for dashboards
+
+Besides the IDE's tools, the server offers `get_metric_series`. It returns the curves of 1-8 runs, each metric bucketed to about `points` points (10-2000), with every bucket's mean, min and max, so spikes survive. NaN and inf become null and are counted. The tool is read-only, and its results are not held to the 12 000-character cap of the other tools. ThetaIDE's TUI draws its plots from it.
+
+The daemon also takes `POST /mcp/shutdown` with the approver token: the TUI's `Q` and `theta-tui stop` use it. A window's server has no such endpoint.

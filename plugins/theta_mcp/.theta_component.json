@@ -32,6 +32,11 @@
       "id": "theta_mcp",
       "kind": "plugin",
       "entry_point": "__init__.py:ThetaMCPPlugin"
+    },
+    {
+      "id": "theta_mcp",
+      "kind": "headless",
+      "entry_point": "daemon.py:HeadlessServer"
     }
   ],
   "payload": {
@@ -42,6 +47,8 @@
       "settings_widget.py",
       "harnesses.py",
       "host.py",
+      "daemon.py",
+      "series.py",
       "ide_tools/__init__.py",
       "ide_tools/analysis.py",
       "ide_tools/approval.py",

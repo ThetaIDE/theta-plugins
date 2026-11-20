@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,13 +23,17 @@ from .analysis import (
     summarize_series,
     truncate,
 )
-from .figures import PlotError, plot_metrics
+from .figures import PlotError, group_panels, matching_metrics, plot_metrics
 from .providers.chat_types import ToolCall, ToolSpec
 
 MAX_RESULT_CHARS = 12_000
+# list_runs keeps its reply this far under MAX_RESULT_CHARS (room for next_offset).
+LIST_BUDGET = MAX_RESULT_CHARS - 200
 # Run statuses that are not finished yet.
 PENDING_STATUSES = ("queued", "starting", "running")
 # wait_for_runs: default and longest wait, in minutes. A call that times out can simply be repeated.
+# How the bridge names one seed's metric in a run with several: "<method> · seed <n>: <metric>".
+SEED_METRIC = re.compile(r"^.+ · seed \S+: ")
 WAIT_DEFAULT_MINUTES = 10
 WAIT_MAX_MINUTES = 60
 
@@ -238,6 +243,9 @@ class ToolRegistry:
         except Exception as exc:  # a tool bug must not end the conversation
             return ToolResult(f"{type(exc).__name__}: {exc}", is_error=True)
         text = value if isinstance(value, str) else json.dumps(value, indent=1, default=str)
+        if len(text) > MAX_RESULT_CHARS and not isinstance(value, str):
+            # Indentation can be a third of a reply: compact JSON may still fit where a cut one would not parse.
+            text = json.dumps(value, separators=(",", ":"), default=str)
         return ToolResult(truncate(text, MAX_RESULT_CHARS), figures=figures)
 
 
@@ -266,11 +274,27 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
             raise ToolError(f"No run with id {ref!r}. Call list_runs to see valid ids.")
         return ref
 
-    def list_runs(limit: int = 20, status: str = "") -> dict:
-        runs = bridge.runs()
-        if status:
-            runs = [r for r in runs if r.get("status") == status]
-        return {"total": len(runs), "runs": runs[: max(1, min(int(limit), 100))]}
+    def list_runs(limit: int = 20, status: str = "", offset: int = 0) -> str:
+        start, count = max(0, int(offset)), max(1, min(int(limit), 100))
+        paged = getattr(bridge, "run_page", None)
+        if paged is not None:
+            total, listed = paged(start, count, status)
+        else:  # a bridge without paging: summarize them all
+            runs = [r for r in bridge.runs() if not status or r.get("status") == status]
+            total, listed = len(runs), runs[start : start + count]
+        # Empty fields say nothing: leave them out, so more runs fit in a reply.
+        page = [{k: v for k, v in r.items() if v is not None} for r in listed]
+        result: dict[str, Any] = {"total": total, "offset": start, "runs": page}
+        # Compact: twice the runs of indented JSON in a reply. Over the result cap, a reply would be cut
+        # mid-JSON: return fewer runs, and say where the next page starts.
+        text = json.dumps(result, separators=(",", ":"), default=str)
+        while len(page) > 1 and len(text) > LIST_BUDGET:
+            del page[max(1, len(page) * 3 // 4) :]
+            text = json.dumps(result, separators=(",", ":"), default=str)
+        if start + len(page) < total:
+            result["next_offset"] = start + len(page)
+            text = json.dumps(result, separators=(",", ":"), default=str)
+        return text
 
     def get_run_config(run_id: str = "selected") -> dict:
         rid = resolve(run_id)
@@ -294,17 +318,16 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
             "tail": "\n".join(lines[-tail:]),
         }
 
-    def get_run_metrics(run_id: str = "selected", metrics: list[str] | None = None) -> dict:
+    def get_run_metrics(run_id: str = "selected", metrics: list[str] | None = None) -> dict | str:
         rid = resolve(run_id)
         series = bridge.run_metrics(rid)
         if not series:
             return {"run_id": rid, "note": "No metrics were recorded for this run."}
         names = [m for m in series if not metrics or any(f in m for f in metrics)]
-        return {
-            "run_id": rid,
-            "available": sorted(series),
-            "summaries": [summarize_series(n, *series[n]) for n in names[:30]],
-        }
+        summaries = [summarize_series(n, *series[n]) for n in names[:30]]
+        result: dict[str, Any] = {"run_id": rid, "available": sorted(series), "summaries": summaries}
+        result.update(seed_report(bridge.replicate_metrics(rid), metrics))
+        return fit_metrics_reply(result)
 
     def compare_runs(run_ids: list[str]) -> dict:
         if not isinstance(run_ids, list) or len(run_ids) < 2:
@@ -314,6 +337,8 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         finals: dict[str, dict[str, Any]] = {}
         for rid in ids:
             for name, (steps, values) in bridge.run_metrics(rid).items():
+                if SEED_METRIC.match(name):
+                    continue  # one seed's copy: across_seeds below summarises the seeds
                 s = summarize_series(name, steps, values)
                 if "last" in s:
                     finals.setdefault(name, {})[rid] = {
@@ -326,8 +351,9 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         result: dict[str, Any] = {
             "runs": summaries,
             "config_differences": diff_configs(configs),
-            "metrics": shared,
         }
+        if shared:  # a run with several seeds has none here: its metrics are in across_seeds
+            result["metrics"] = shared
         seeds = {rid: across_seeds(bridge.replicate_metrics(rid)) for rid in ids}
         by_metric: dict[str, dict[str, Any]] = {}
         for rid, stats in seeds.items():
@@ -388,7 +414,9 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
             run = status.get(rid) or {}
             entry: dict[str, Any] = {"id": rid, "status": run.get("status"), "label": run.get("label")}
             if run.get("status") not in PENDING_STATUSES:
-                entry["final"] = final_values(bridge.run_metrics(rid))
+                seeds = seed_report(bridge.replicate_metrics(rid))
+                # Several seeds: each one's final value is in across_seeds, beside their mean and spread.
+                entry.update(seeds or {"final": final_values(bridge.run_metrics(rid))})
             runs.append(entry)
         result: dict[str, Any] = {"finished": not pending, "waited_seconds": round(waited), "runs": runs}
         if pending:
@@ -434,6 +462,7 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         series = {rid: bridge.run_metrics(rid) for rid in ids}
         if not any(series.values()):
             raise ToolError(f"No metrics were recorded for {', '.join(ids)}.")
+        labels = {r["id"]: r["label"] for r in bridge.runs() if r["id"] in ids and r.get("label")}
         try:
             path, panels = plot_metrics(
                 series,
@@ -442,24 +471,34 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
                 title=title,
                 smooth=max(0, min(int(smooth or 0), 500)),
                 log_y=bool(log_y),
+                labels=labels,
             )
         except PlotError as exc:
             raise ToolError(str(exc)) from exc
-        caption = title or f"{', '.join(panels)} · {', '.join(ids)}"
+        omitted = [p for p in group_panels(matching_metrics(series, metrics or []), None) if p not in panels]
+        caption = title or f"{', '.join(panels)} · {', '.join(labels.get(r, r) for r in ids)}"
         drawn = [name for names in panels.values() for name in names]
         finals = {
             name: {rid: summarize_series(name, *series[rid][name]).get("last") for rid in ids if name in series[rid]}
             for name in drawn
         }
+        report: dict[str, Any] = {
+            "shown_to_user": path.name,
+            "panels": {panel: names for panel, names in panels.items()},
+            "metrics": drawn,
+            "runs": ids,
+            "final_values": finals,
+            "note": "The user now sees this chart. You cannot see it: call get_run_metrics for trends.",
+        }
+        if labels:
+            report["labels"] = labels
+        if omitted:
+            report["omitted"] = omitted
+            report["omitted_note"] = (
+                f"A chart holds at most {len(panels)} panels; call plot_metrics again for the omitted metrics."
+            )
         return Shown(
-            {
-                "shown_to_user": path.name,
-                "panels": {panel: names for panel, names in panels.items()},
-                "metrics": drawn,
-                "runs": ids,
-                "final_values": finals,
-                "note": "The user now sees this chart. You cannot see it: call get_run_metrics for trends.",
-            },
+            report,
             ((str(path), caption),),
         )
 
@@ -519,7 +558,9 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         Tool(
             "list_runs",
             "List training runs in the workspace, newest first, with status, experiment, method, "
-            "environment, seed and start time.",
+            "environment, seed (or seeds, for a run launched with several) and start time. At most 100 "
+            "per call, fewer when they would not fit in one reply: 'total' counts them all, and when more "
+            "remain, pass 'next_offset' as 'offset' for the next page.",
             _schema(
                 {
                     "limit": {
@@ -529,6 +570,11 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
                     "status": {
                         "type": "string",
                         "description": "Only runs with this status, e.g. 'failed'.",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Skip this many runs first, to page past the 100 a call returns at most "
+                        "(default 0).",
                     },
                 }
             ),
@@ -564,7 +610,8 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         Tool(
             "get_run_metrics",
             "Summaries of a run's logged metrics (loss, reward, lr, ...): first/last/min/max, trend, NaN/inf, "
-            "divergence and plateau notes, and a downsampled curve.",
+            "divergence and plateau notes, and a downsampled curve. A run with several seeds names each seed's "
+            "metrics '<method> · seed <n>: <metric>' and adds across_seeds (final values, mean, std).",
             _schema(
                 {
                     "run_id": RUN_ID,
@@ -860,7 +907,8 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
     registry.register(
         Tool(
             "wait_for_runs",
-            "Wait until runs finish (or fail), then report each one's status and final metric values. Returns "
+            "Wait until runs finish (or fail), then report each one's status and final metric values (per seed, "
+            "with their mean and std, for a run with several). Returns "
             f"early when all are done; otherwise after timeout_minutes (default {WAIT_DEFAULT_MINUTES}, at most "
             f"{WAIT_MAX_MINUTES}): call it again to keep waiting.",
             _schema(
@@ -901,9 +949,73 @@ def last_finite(values: list[Any]) -> float | None:
     return None
 
 
+def _round(value: Any, digits: int = 4) -> Any:
+    """A float to `digits` significant digits (other values unchanged): enough for a summary or a sparkline."""
+    if isinstance(value, float) and math.isfinite(value) and value:
+        return round(value, digits - 1 - int(math.floor(math.log10(abs(value)))))
+    return value
+
+
+def fit_metrics_reply(result: dict[str, Any], budget: int = LIST_BUDGET) -> str:
+    """get_run_metrics' reply as compact JSON within the result cap. A run with several seeds (or many metrics)
+    can need twice the cap, and a reply cut mid-JSON is unreadable to every client. Shed what matters least
+    first, so each summary keeps its sampled curve (a client's sparkline) as long as possible: round numbers,
+    thin the curves once, drop the per-seed detail across_seeds repeats from the summaries, then drop curves
+    from the last summaries up, and only then whole summaries (named under 'omitted')."""
+    def text() -> str:
+        return json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str)
+
+    summaries = result.get("summaries") or []
+    out = text()
+    if len(out) <= budget:
+        return out
+    for s in summaries:
+        for key in ("first", "last", "min", "max", "mean"):
+            s[key] = _round(s.get(key))
+        if s.get("sampled"):
+            s["sampled"] = [[_round(x, 6), _round(y)] for x, y in s["sampled"]]
+            if len(s["sampled"]) > 8:
+                s["sampled"] = s["sampled"][:-1:2] + s["sampled"][-1:]  # every other point, keeping the last
+    out = text()
+    if len(out) > budget and result.get("across_seeds"):
+        for stat in result["across_seeds"].values():
+            stat.pop("per_seed", None)  # each seed's final value is its summary's 'last'
+        out = text()
+    for s in reversed(summaries):
+        if len(out) <= budget:
+            break
+        if s.pop("sampled", None) is not None:
+            out = text()
+    omitted: list[str] = []
+    while len(out) > budget and len(summaries) > 1:
+        cut = max(1, len(summaries) * 3 // 4)
+        omitted += [s["metric"] for s in summaries[cut:]]
+        del summaries[cut:]
+        result["omitted"] = omitted
+        result["omitted_note"] = "Too many metrics for one reply: pass 'metrics' to summarise the omitted ones."
+        out = text()
+    return out
+
+
 def final_values(series: dict[str, tuple[list[Any], list[Any]]], limit: int = 25) -> dict[str, float | None]:
     """Each metric's last finite value: what a finished run ended at."""
     return {name: last_finite(values) for name, (_steps, values) in sorted(series.items())[:limit]}
+
+
+def seed_report(replicates: dict[str, dict[str, Any]], metrics: list[str] | None = None) -> dict[str, Any]:
+    """For a run with several seeds: each seed's status, and every metric's final value per seed with their mean
+    and spread. Empty for a single seed."""
+    if len(replicates) < 2:
+        return {}
+    chosen = {
+        seed: {**replicate, "metrics": {n: d for n, d in (replicate.get("metrics") or {}).items()
+                                        if not metrics or any(f in n for f in metrics)}}
+        for seed, replicate in replicates.items()
+    }
+    return {
+        "seeds": {seed: replicate.get("status") for seed, replicate in replicates.items()},
+        "across_seeds": across_seeds(chosen),
+    }
 
 
 def across_seeds(replicates: dict[str, dict[str, Any]], limit: int = 25) -> dict[str, dict[str, Any]]:

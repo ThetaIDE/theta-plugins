@@ -7,6 +7,7 @@ import http.client
 import json
 import struct
 import sys
+import time
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -957,3 +958,500 @@ def test_moved_config_folders_are_followed_for_the_real_home_only(tmp_path, monk
     assert "thetaide" in json.loads(opencode.read_text())["mcp"] and _private(opencode)
     harnesses.unconfigure(["codex", "opencode"], project, home)
     assert "thetaide" not in codex.read_text() and "thetaide" not in json.loads(opencode.read_text())["mcp"]
+
+
+# ── For programs outside ThetaIDE (its TUI) ──────────────────────────────────
+
+
+def get_activity(server, since=0, wait=0, token=None):
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+    headers = {"Host": f"127.0.0.1:{server.port}"}
+    if token is not False:
+        headers["Authorization"] = f"Bearer {token or server.token}"
+    connection.request("GET", f"/mcp/activity?since={since}&wait={wait}", headers=headers)
+    response = connection.getresponse()
+    raw = response.read()
+    connection.close()
+    return response.status, (json.loads(raw) if raw else None)
+
+
+def test_the_activity_log_shows_who_called_what_and_how_it_went(server):
+    status, headers, _ = post(server, request("initialize", {"clientInfo": {"name": "claude-code"}}))
+    session = headers["Mcp-Session-Id"]
+    long_text = "x" * 5000
+    call = {"name": "write_file", "arguments": {"path": "a.yaml", "content": long_text}}
+    post(server, request("tools/call", call, rid=2), session=session)
+
+    status, log = get_activity(server)
+    assert status == 200 and not log["missed"]
+    kinds = [e["kind"] for e in log["events"]]
+    assert kinds == ["session_started", "call_started", "call_finished"]
+    started, finished = log["events"][1], log["events"][2]
+    assert started["client"] == "Claude Code" and started["tool"] == "write_file" and started["mutating"] is True
+    assert started["arguments"]["path"] == "a.yaml"
+    assert len(started["arguments"]["content"]) < 400 and "5000 characters" in started["arguments"]["content"]
+    assert finished["call"] == started["call"] and finished["is_error"] is False and finished["preview"]
+    assert log["next"] == finished["seq"]
+
+    _, later = get_activity(server, since=log["next"])
+    assert later["events"] == [] and later["epoch"] == log["epoch"]
+    assert get_activity(server, token=False)[0] == 401
+    assert get_activity(server, token="guess")[0] == 401
+
+
+def test_a_recent_calls_whole_arguments_and_result_can_be_read(server):
+    from plugins.theta_mcp.server import CALLS_KEPT, ActivityLog
+
+    _, headers, _ = post(server, request("initialize", {"clientInfo": {"name": "claude-code"}}))
+    long_text = "x" * 5000
+    call = {"name": "write_file", "arguments": {"path": "a.yaml", "content": long_text}}
+    post(server, request("tools/call", call, rid=2), session=headers["Mcp-Session-Id"])
+    _, log = get_activity(server)
+    number = log["events"][1]["call"]
+
+    def detail(query, token=None):
+        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+        connection.request("GET", f"/mcp/activity/call?{query}", headers={
+            "Host": f"127.0.0.1:{server.port}", "Authorization": f"Bearer {token or server.token}"})
+        response = connection.getresponse()
+        raw = response.read()
+        connection.close()
+        return response.status, (json.loads(raw) if raw else None)
+
+    status, kept = detail(f"call={number}")
+    assert status == 200 and kept["arguments"]["content"] == long_text  # whole, unlike the log's preview
+    assert kept["tool"] == "write_file" and kept["client"] == "Claude Code"
+    assert kept["result"] and kept["result_chars"] == len(kept["result"]) and kept["is_error"] is False
+    assert detail("call=999")[0] == 404 and detail("call=x")[0] == 400 and detail(f"call={number}", "guess")[0] == 401
+
+    log = ActivityLog()
+    for n in range(CALLS_KEPT + 5):
+        log.keep(n, result=str(n))
+    assert log.call_detail(0) is None and log.call_detail(CALLS_KEPT + 4)["result"] == str(CALLS_KEPT + 4)
+
+
+def test_an_activity_reader_waits_for_news_and_is_told_what_it_missed():
+    import threading
+
+    from plugins.theta_mcp.server import ActivityLog
+
+    log = ActivityLog(size=3)
+    threading.Timer(0.1, lambda: log.record("call_started", tool="list_runs")).start()
+    got = log.since(0, wait=5)
+    assert [e["tool"] for e in got["events"]] == ["list_runs"]
+    for _ in range(5):
+        log.record("call_finished")
+    assert log.since(0)["missed"] is True and len(log.since(0)["events"]) == 3
+    assert log.since(log.since(0)["next"])["missed"] is False
+    log.close()
+    assert log.since(99, wait=5)["events"] == []  # closed: returns at once
+
+
+def test_a_running_server_is_announced_privately_and_withdrawn(tmp_path, monkeypatch):
+    import os
+    import stat as stat_module
+
+    monkeypatch.setattr(project_config.os, "environ", {})
+    plugin, context = make_plugin(tmp_path, FakeHost())
+    plugin.activate(context)
+    announced = project_config.running_file(plugin.token_folder, tmp_path)
+    try:
+        assert plugin.start()
+        record = json.loads(announced.read_text())
+        assert record["url"] == plugin.server.url and record["token"] == plugin.server.token
+        assert record["workspace"] == str(tmp_path.resolve()) and record["pid"] == os.getpid()
+        assert record["activity"].endswith("/mcp/activity")
+        assert stat_module.S_IMODE(announced.stat().st_mode) == 0o600
+    finally:
+        plugin.stop()
+    assert not announced.exists()
+
+
+def test_another_windows_announcement_is_left_alone(tmp_path):
+    path = project_config.running_file(tmp_path, tmp_path / "ws")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"pid": -1}))
+    project_config.withdraw(tmp_path, tmp_path / "ws")
+    assert path.exists()
+
+
+def test_autostart_starts_the_server_for_this_session_only(tmp_path, monkeypatch):
+    env = {"THETA_MCP_AUTOSTART": "1"}
+    monkeypatch.setattr(project_config.os, "environ", env)
+    plugin, context = make_plugin(tmp_path, FakeHost())
+    plugin.activate(context)
+    try:
+        assert plugin.server is not None and plugin.server.running
+        assert "enabled" not in context.settings  # not kept on for the next session
+        assert "THETA_MCP_AUTOSTART" not in env  # terminals and runs do not inherit it
+    finally:
+        plugin.deactivate()
+
+
+# ── The tools over the daemon's window-less session ──────────────────────────
+
+
+def test_the_tools_work_over_a_headless_session(tmp_path):
+    """The bridge drives ThetaIDE's HeadlessSession (frontend.headless_session) as it drives the window."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("frontend.headless_session")
+    from frontend.headless_session import HeadlessSession
+    from PyQt6.QtCore import QCoreApplication, QObject, pyqtSignal
+
+    from plugins.theta_mcp.ide_tools.bridge import WindowBridge
+    from plugins.theta_mcp.ide_tools.chat_types import ToolCall
+    from plugins.theta_mcp.ide_tools.tools import build_ide_tools
+
+    QCoreApplication.instance() or QCoreApplication([])
+
+    class Jobs(QObject):
+        job_changed = pyqtSignal(dict)
+        readiness_changed = pyqtSignal(bool, str)
+
+        def __init__(self):
+            super().__init__()
+            self.ready, self.jobs, self.started = True, {}, 0
+            self.logs_dir, self.jobs_dir = tmp_path / "results" / "logs", tmp_path / "jobs"
+            self.jobs_dir.mkdir(parents=True)
+
+        def launch(self, experiment, overrides, queue=False, overwrite=False):
+            experiment_id = overrides[-1].split("=", 1)[1].strip("'")
+            job = {"job_id": "j1", "experiment": experiment, "group": "g", "experiment_id": experiment_id,
+                   "status": "queued", "position": 0}
+            self.jobs["j1"] = job
+            return job
+
+        def start_queue(self):
+            self.started += 1
+
+        def cancel(self, job_id, target=""):
+            self.jobs[job_id]["status"] = "cancelled"
+
+    class Backend:
+        def compose(self, name, overrides, callback):
+            callback({"valid": True, "experiment": name, "config": {"env": "CartPole-v1", "seed": 1}, "errors": []}, None)
+
+    workspace = tmp_path / "ws"
+    folder = workspace / "in" / "config" / "experiment" / "g"
+    folder.mkdir(parents=True)
+    (folder / "cartpole.yaml").write_text("experiment_id: cartpole\n", encoding="utf-8")
+    session = HeadlessSession(workspace, tmp_path / ".thetaide", jobs=Jobs(), backend=Backend(),
+                              hub_client=object(), configure=False)
+    try:
+        bridge = WindowBridge(session, workspace)
+        tools = build_ide_tools(bridge)
+
+        def run(name, **arguments):
+            result = tools.execute(ToolCall(id="t", name=name, arguments=arguments))
+            assert not result.is_error, result.content
+            return json.loads(result.content) if result.content.startswith("{") else result.content
+
+        assert run("list_experiments")
+        assert run("validate_experiment", path="experiment/g/cartpole.yaml")["valid"] is True
+        launched = run("launch_experiment", path="g/cartpole", label="edit on", overrides=["++model.x=1"], seeds=[1, 2])
+        assert launched["label"] == "edit on" and launched["status"] == "queued"
+        assert session.jobs.started == 1
+        listed = run("list_runs")
+        assert listed["total"] == 1 and listed["runs"][0]["label"] == "edit on"
+        assert "Cancelling" in run("stop_run", run_id=launched["run_id"])
+    finally:
+        session.shutdown()
+
+
+# ── Approvals without a window ───────────────────────────────────────────────
+
+
+def approvals_request(server, method="GET", body=None, token=None, query="version=-1&wait=0"):
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+    headers = {"Host": f"127.0.0.1:{server.port}", "Content-Type": "application/json"}
+    if token is not False:
+        headers["Authorization"] = f"Bearer {token or server.approver_token}"
+    path = "/mcp/approvals" + (f"?{query}" if method == "GET" else "")
+    connection.request(method, path, body=json.dumps(body).encode() if body is not None else None, headers=headers)
+    response = connection.getresponse()
+    raw = response.read()
+    connection.close()
+    return response.status, (json.loads(raw) if raw else None)
+
+
+def test_changes_wait_for_the_approver_and_agents_cannot_approve_them():
+    import threading
+
+    from plugins.theta_mcp.server import ApprovalBroker
+
+    broker = ApprovalBroker()
+    server = MCPServer(lambda: TOOLS, Calls(), approvals=broker)
+    server.start()
+    try:
+        assert server.approver_token and server.approver_token != server.token
+        outcome: dict = {}
+        thread = threading.Thread(
+            target=lambda: outcome.update(
+                approved=broker.request(client="Claude Code", tool="write_file", title="Edit file?",
+                                        summary="Claude Code wants to change <b>a.yaml</b>:", preview="--- a\n+++ b",
+                                        is_diff=True, arguments={"path": "a.yaml"})
+            )
+        )
+        thread.start()
+        status, listing = approvals_request(server, query="version=0&wait=5")
+        assert status == 200 and len(listing["pending"]) == 1
+        pending = listing["pending"][0]
+        assert pending["summary"] == "Claude Code wants to change a.yaml:" and pending["is_diff"] is True
+
+        # The MCP token (which agents have) cannot list or decide approvals.
+        assert approvals_request(server, token=server.token)[0] == 401
+        assert approvals_request(server, "POST", {"id": pending["id"], "approve": True}, token=server.token)[0] == 401
+        assert approvals_request(server, "POST", {"id": pending["id"], "approve": "yes"})[0] == 400
+
+        assert approvals_request(server, "POST", {"id": pending["id"], "approve": True}) == (200, {"decided": True})
+        thread.join(5)
+        assert outcome == {"approved": True}
+        assert approvals_request(server, "POST", {"id": pending["id"], "approve": False})[0] == 404  # decided
+        kinds = [e["kind"] for e in server.activity.since(0)["events"]]
+        assert kinds == ["approval_requested", "approval_decided"]
+        assert server.activity.since(0)["events"][1]["outcome"] == "approved"
+    finally:
+        server.stop()
+
+
+def test_nobody_deciding_means_no_and_a_window_has_no_approval_endpoint(server):
+    from plugins.theta_mcp.server import ApprovalBroker
+
+    broker = ApprovalBroker(timeout=0.2)
+    assert broker.request(client="pi", tool="stop_run", title="Stop run?", summary="") is False
+    assert broker.pending()["pending"] == []
+    broker.close()
+    assert broker.request(client="pi", tool="stop_run", title="Stop run?", summary="") is False
+    assert approvals_request(server, token="anything")[0] == 404  # the window asks with its dialog instead
+
+
+def test_the_host_asks_the_approver_on_the_request_thread(tmp_path):
+    import os
+    import threading
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    from plugins.theta_mcp.host import DECLINED, ToolHost
+    from plugins.theta_mcp.ide_tools.tools import Tool, ToolRegistry
+
+    QApplication.instance() or QApplication([])
+    registry = ToolRegistry()
+    registry.register(Tool("stop_run", "Stop.", {"type": "object", "properties": {}}, lambda: "stopped", mutating=True))
+    asked = []
+
+    def approver(**request):
+        asked.append((request["tool"], request["client"], threading.current_thread() is threading.main_thread()))
+        return len(asked) == 1
+
+    host = ToolHost(SimpleNamespace(current_experiment=None), tmp_path, tmp_path / "f", tools=registry, approver=approver)
+    assert host.call_tool("stop_run", {}, "Codex")["text"] == "stopped"
+    assert host.call_tool("stop_run", {}, "Codex")["text"] == DECLINED
+    assert asked == [("stop_run", "Codex", True), ("stop_run", "Codex", True)]  # called here: the test's thread
+
+
+def test_a_window_leaves_the_workspace_to_a_running_daemon(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(project_config.os, "environ", {})
+    plugin, context = make_plugin(tmp_path, FakeHost())
+    plugin.activate(context)
+    path = project_config.running_file(plugin.token_folder, tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"kind": "daemon", "pid": os.getppid(), "url": "http://127.0.0.1:1/mcp"}))
+    try:
+        assert plugin.start() is False and plugin.server is None
+        assert "daemon serves" in context.messages[-1]
+    finally:
+        plugin.stop()
+
+
+def test_a_client_hanging_up_during_a_long_poll_is_not_reported(capsys):
+    import socket
+
+    server = MCPServer(lambda: TOOLS, Calls())
+    server.start()
+    try:
+        sock = socket.create_connection(("127.0.0.1", server.port))
+        sock.sendall(
+            f"GET /mcp/activity?since=0&wait=1 HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n"
+            f"Authorization: Bearer {server.token}\r\n\r\n".encode()
+        )
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        sock.close()  # reset: the reply after the wait has nowhere to go
+        time.sleep(1.5)
+    finally:
+        server.stop()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_daemon_on_the_fixed_address_leaves_no_project_entry(tmp_path, monkeypatch):
+    """Claude Code prefers a project .mcp.json entry; outside ThetaIDE's terminals it points nowhere, so on the
+    fixed address the user-wide entry must be the only one."""
+    from plugins.theta_mcp import daemon, project_config
+
+    monkeypatch.setattr(project_config, "FIXED_PORT", 0)
+    workspace, home = tmp_path / "ws", tmp_path / "home"
+    workspace.mkdir()
+    home.mkdir()
+    project_config.write_project_config(workspace)  # left over from a window without the fixed address
+    server = daemon.HeadlessServer(SimpleNamespace(), workspace, tmp_path / "data", token_folder=tmp_path / "cfg",
+                                   home=home, log=lambda _m: None)
+    server.start()
+    try:
+        project = json.loads((workspace / ".mcp.json").read_text()) if (workspace / ".mcp.json").exists() else {}
+        assert "thetaide" not in project.get("mcpServers", {})
+        user = json.loads((home / ".claude.json").read_text())
+        assert user["mcpServers"]["thetaide"]["url"] == server.server.url
+    finally:
+        server.stop()
+
+
+def test_metric_series_keep_spikes_and_count_nans():
+    from plugins.theta_mcp.series import bucket
+
+    steps = list(range(1000))
+    values = [float(i % 10) for i in steps]
+    values[500] = 1e6  # a spike: the bucket's max keeps it
+    values[700] = float("nan")
+    out = bucket(steps, values, 100)
+    assert len(out["step"]) == 100 and out["count"] == 1000
+    assert max(out["max"]) == 1e6 and out["nonfinite"] == 1
+    assert out["last"] == 9.0 and out["last_step"] == 999
+    assert bucket([], [], 50)["step"] == []
+
+
+def test_the_host_serves_whole_curves_beyond_the_ide_result_cap(tmp_path):
+    from plugins.theta_mcp.host import ToolHost
+
+    host = ToolHost(SimpleNamespace(current_experiment=None), tmp_path, tmp_path / "f")
+    series = {f"metric_{i}": (list(range(5000)), [float(v) for v in range(5000)]) for i in range(10)}
+    host.bridge.runs = lambda: [{"id": "r1"}, {"id": "r2"}]
+    host.bridge.snapshot = lambda: {"selected_run": "r1"}
+    host.bridge.run_metrics = lambda rid: series
+    names = [t["name"] for t in host.tool_definitions()]
+    assert "get_metric_series" in names and "get_run_metrics" in names
+    result = host.call_tool("get_metric_series", {"run_ids": ["r1", "r2"], "points": 500}, "test")
+    assert not result["is_error"] and len(result["text"]) > 12_000
+    data = json.loads(result["text"])
+    assert [r["run_id"] for r in data["runs"]] == ["r1", "r2"]
+    assert len(data["runs"][0]["metrics"]["metric_3"]["mean"]) == 500
+    only = json.loads(host.call_tool("get_metric_series", {"metrics": ["metric_1"]}, "t")["text"])
+    assert sorted(only["runs"][0]["metrics"]) == ["metric_1"]
+    missing = host.call_tool("get_metric_series", {"run_ids": ["nope"]}, "t")
+    assert missing["is_error"] and "No run" in missing["text"]
+
+
+def test_wait_for_runs_tells_agents_each_call_is_capped(tmp_path):
+    """The shared description promises the window's long waits; over MCP a call returns within MAX_WAIT_SECONDS."""
+    from plugins.theta_mcp import MAX_WAIT_SECONDS
+    from plugins.theta_mcp.host import ToolHost
+
+    host = ToolHost(SimpleNamespace(current_experiment=None), tmp_path, tmp_path / "f")
+    status = {"value": "running"}
+    host.bridge.runs = lambda: [{"id": "r1", "status": status["value"], "label": None}]
+    host.bridge.run_metrics = lambda rid: {}
+    host.bridge.replicate_metrics = lambda rid: {}
+    host.bridge.poll_seconds = 0.0
+    wait = next(d for d in host.tool_definitions() if d["name"] == "wait_for_runs")
+    assert f"at most {MAX_WAIT_SECONDS} seconds" in wait["description"] and "not stuck" in wait["description"]
+    assert str(MAX_WAIT_SECONDS) in wait["input_schema"]["properties"]["timeout_minutes"]["description"]
+    assert "60" not in wait["description"]  # the window's limit does not apply here
+    early = json.loads(host.call_tool("wait_for_runs", {"run_ids": ["r1"], "timeout_minutes": 0}, "t")["text"])
+    assert early["finished"] is False and early["still_running"] == ["r1"]
+    assert f"at most {MAX_WAIT_SECONDS} seconds" in early["note"] and "still going" in early["note"]
+    status["value"] = "completed"
+    done = json.loads(host.call_tool("wait_for_runs", {"run_ids": ["r1"], "timeout_minutes": 0}, "t")["text"])
+    assert done["finished"] is True and "note" not in done
+
+
+def test_an_approval_nobody_is_watching_for_is_announced_elsewhere(monkeypatch):
+    import threading
+
+    from plugins.theta_mcp import daemon as daemon_module
+    from plugins.theta_mcp.server import ApprovalBroker
+
+    told: list[str] = []
+    broker = ApprovalBroker(timeout=0.2, on_unwatched=lambda entry: told.append(entry["title"]))
+    assert broker.request(client="Claude Code", tool="launch_experiment", title="launch g/x", summary="") is False
+    assert told == ["launch g/x"]  # no TUI open: say so
+
+    reader = threading.Thread(target=lambda: broker.pending(broker.pending()["version"], wait=2))
+    reader.start()
+    import time
+
+    deadline = time.monotonic() + 2
+    while not broker.watched() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    broker.request(client="Claude Code", tool="stop_run", title="stop r1", summary="")
+    reader.join()
+    assert told == ["launch g/x"] and broker.watched()  # the TUI is reading: it shows the request itself
+
+    sent: list[list[str]] = []
+    monkeypatch.setattr(daemon_module.sys, "platform", "linux")
+    monkeypatch.setattr(daemon_module.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "notify-send" else None)
+    monkeypatch.setattr(daemon_module.subprocess, "Popen", lambda command, **_: sent.append(command))
+    assert daemon_module.notify("Claude Code wants to launch g/x", "Approve it in theta-tui.") is True
+    assert sent[0][0] == "notify-send" and sent[0][-2:] == ["Claude Code wants to launch g/x", "Approve it in theta-tui."]
+    monkeypatch.setattr(daemon_module.shutil, "which", lambda name: None)
+    assert daemon_module.notify("t", "b") is False
+
+
+def test_only_the_approver_can_stop_a_windowless_server():
+    from plugins.theta_mcp.server import ApprovalBroker
+
+    def shutdown_request(server, token):
+        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+        connection.request("POST", "/mcp/shutdown", body=b"{}", headers={
+            "Host": f"127.0.0.1:{server.port}", "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        status = connection.getresponse().status
+        connection.close()
+        return status
+
+    asked: list[bool] = []
+    server = MCPServer(lambda: TOOLS, Calls(), approvals=ApprovalBroker(), on_shutdown=lambda: asked.append(True))
+    server.start()
+    try:
+        assert shutdown_request(server, server.token) == 401  # an agent's token cannot
+        assert asked == []
+        assert shutdown_request(server, server.approver_token) == 202
+        deadline = time.time() + 2  # the hook runs just after the reply
+        while not asked and time.time() < deadline:
+            time.sleep(0.02)
+        assert asked == [True]
+    finally:
+        server.stop()
+
+    window = MCPServer(lambda: TOOLS, Calls())  # a window's server: no shutdown over HTTP at all
+    window.start()
+    try:
+        assert shutdown_request(window, window.token) == 404
+    finally:
+        window.stop()
+
+
+def test_the_plugin_declares_a_headless_capability_with_its_own_daemon_options(tmp_path):
+    """ThetaIDE's daemon serves every plugin whose manifest has a `headless` capability: this one names
+    HeadlessServer, which adds --port and --agent to the daemon's command line and reads them back."""
+    import argparse
+
+    from plugins.theta_mcp import daemon
+
+    manifest = json.loads((Path(daemon.__file__).parent / ".theta_component.json").read_text())
+    assert {"id": "theta_mcp", "kind": "headless", "entry_point": "daemon.py:HeadlessServer"} in manifest["capabilities"]
+    assert "daemon.py" in manifest["payload"]["implementations"]
+
+    parser = argparse.ArgumentParser()
+    daemon.HeadlessServer.add_arguments(parser)
+    options = parser.parse_args(["--port", "0", "--agent", "codex"])
+    server = daemon.HeadlessServer(SimpleNamespace(), tmp_path, tmp_path / "data", options=options,
+                                   token_folder=tmp_path / "cfg", home=tmp_path, log=lambda _m: None)
+    assert (server.port, server.fixed, server.agents) == (0, False, ["codex"])
+    server.start()
+    try:
+        assert server.notes[0] == f"MCP server: {server.server.url}"
+        assert "theta-tui" in server.notes[-1]
+    finally:
+        server.stop()

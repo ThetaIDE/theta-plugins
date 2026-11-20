@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 import threading
 import time
 from pathlib import Path
@@ -64,6 +65,25 @@ def read_metrics(path: Path) -> dict[str, tuple[list[Any], list[Any]]]:
         if numeric and values:
             columns[name] = (steps, values)
     return columns
+
+
+SEEDS_OVERRIDE = re.compile(r"^\+*variability\.training_seeds=\[([^\]]*)\]$")
+SEED_OVERRIDE = re.compile(r"^\+*seed=(\d+)$")
+
+
+def launch_seeds(overrides: Any, config_seed: Any) -> dict[str, Any]:
+    """{'seed': n}, or {'seeds': [...]} for a run launched with several. The run's config holds the experiment
+    file's seed; a launch's seeds are in its overrides (see launch_overrides)."""
+    for item in reversed([str(o).strip() for o in overrides or []]):
+        if match := SEEDS_OVERRIDE.match(item):
+            seeds = [int(s) for s in match.group(1).split(",") if s.strip().isdigit()]
+            if len(seeds) > 1:
+                return {"seeds": seeds}
+            if seeds:
+                return {"seed": seeds[0]}
+        if match := SEED_OVERRIDE.match(item):
+            return {"seed": int(match.group(1))}
+    return {"seed": config_seed}
 
 
 class MetricSource:
@@ -164,7 +184,7 @@ class WindowBridge:
             "method": config.get("method_name") or config.get("agent"),
             "model": config.get("model") or None,
             "environment": config.get("env"),
-            "seed": config.get("seed"),
+            **launch_seeds(run.get("overrides"), config.get("seed")),
             "simulated": bool(run.get("simulated")),
             "description": run.get("description") or None,
             "label": run.get("label") or None,
@@ -184,7 +204,24 @@ class WindowBridge:
         }
 
     def runs(self) -> list[dict[str, Any]]:
-        return [self.summary(r) for r in self._runs()]
+        return [self._listed(run) for run in self._runs()]
+
+    def run_page(self, start: int, count: int, status: str = "") -> tuple[int, list[dict[str, Any]]]:
+        """(how many runs match, summaries of runs[start:start + count]): only the page is summarized, so
+        paging through thousands of runs costs one pass, not one per page."""
+        runs = self._runs()
+        if status:
+            runs = [r for r in runs if r.get("status") == status]
+        return len(runs), [self._listed(run) for run in runs[start : start + count]]
+
+    def _listed(self, run: dict) -> dict[str, Any]:
+        summary = self.summary(run)
+        # Seeds train one after another: say how far a running job has got.
+        if summary.get("seeds") and run.get("status") in ("queued", "starting", "running"):
+            entries = self._manifest_entries(run)[1]
+            done = sum(1 for e in entries if e.get("status") not in (None, "", "queued", "pending", "running", "starting"))
+            summary["seeds_done"] = min(done, len(summary["seeds"]))
+        return summary
 
     def _run_folder(self, run: dict) -> Path | None:
         folder = getattr(self.window, "run_folder", lambda _run: None)(run)
@@ -215,13 +252,15 @@ class WindowBridge:
         return getter(run)
 
     def run_metrics(self, run_id: str) -> dict[str, tuple[list[Any], list[Any]]]:
-        series = self.metric_source(self._run(run_id)).load()
+        replicates = self.replicate_metrics(run_id)
+        series = {} if len(replicates) > 1 else self.metric_source(self._run(run_id)).load()
         if series:
             return series
-        # A run with several seeds keeps each seed's metrics in its own folder: name them per seed.
+        # A run with several seeds keeps each seed's metrics in its own version folder, and the run folder's
+        # reader sees only the newest: name them per seed instead.
         return {
             f"{seed}: {name}": data
-            for seed, replicate in self.replicate_metrics(run_id).items()
+            for seed, replicate in replicates.items()
             for name, data in replicate["metrics"].items()
         }
 
@@ -230,22 +269,9 @@ class WindowBridge:
 
         The pipeline records each seed in results/executions/<group>/<experiment id>/<execution>/manifest.json;
         the newest execution is the run's."""
-        backend = self._run(run_id).get("backend") or {}
-        logs_dir = getattr(getattr(self.window, "jobs", None), "logs_dir", None)
-        group, experiment_id = backend.get("group"), backend.get("experiment_id")
-        if not (logs_dir and group and experiment_id):
-            return {}
-        results = Path(logs_dir).parent  # <project>/results
-        root = results / "executions" / str(group) / str(experiment_id)
-        try:
-            manifests = sorted(root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime)
-            manifest = json.loads(manifests[-1].read_text(encoding="utf-8")) if manifests else {}
-        except (OSError, ValueError):
-            return {}
+        results, entries = self._manifest_entries(self._run(run_id))
         replicates: dict[str, dict[str, Any]] = {}
-        for entry in manifest.get("runs") or []:
-            if not isinstance(entry, dict):
-                continue
+        for entry in entries:
             seed = f"{entry.get('method')} · seed {entry.get('training_seed')}"
             folder = (
                 results.parent
@@ -259,6 +285,22 @@ class WindowBridge:
                 metrics = {}
             replicates[seed] = {"status": entry.get("status"), "metrics": metrics}
         return replicates
+
+    def _manifest_entries(self, run: dict) -> tuple[Path, list[dict[str, Any]]]:
+        """<project>/results and the run's seeds as its newest execution manifest lists them (empty: none)."""
+        backend = run.get("backend") or {}
+        logs_dir = getattr(getattr(self.window, "jobs", None), "logs_dir", None)
+        group, experiment_id = backend.get("group"), backend.get("experiment_id")
+        if not (logs_dir and group and experiment_id):
+            return Path(), []
+        results = Path(logs_dir).parent  # <project>/results
+        root = results / "executions" / str(group) / str(experiment_id)
+        try:
+            manifests = sorted(root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime)
+            manifest = json.loads(manifests[-1].read_text(encoding="utf-8")) if manifests else {}
+        except (OSError, ValueError):
+            return results, []
+        return results, [e for e in manifest.get("runs") or [] if isinstance(e, dict)]
 
     def metric_source(self, run: dict) -> MetricSource:
         """A snapshot of where a run's metrics live, safe to read from any thread."""
@@ -559,6 +601,7 @@ class WindowBridge:
             lines.append(f"Variant: {label}")
         lines += [f"Override: {o}" for o in extra]
         lines.append("✓ Validated by the training pipeline with these settings.")
+        lines += launch_details(report)
         return "\n".join(lines)
 
     def _launch_target(self, path: str) -> str:
@@ -597,7 +640,7 @@ class WindowBridge:
         try:
             from src.app.services.config_service import LaunchError
         except ImportError:  # only outside ThetaIDE (tests): queue_current raises it, so the IDE has it
-            LaunchError = RuntimeError  # noqa: N806
+            LaunchError = RuntimeError
 
         def queue() -> dict:
             try:
@@ -660,6 +703,27 @@ class WindowBridge:
         jobs = ide_feature(self.window, "jobs", "stop runs")
         ide_feature(jobs, "cancel", "stop runs")(job_id)
         return f"Cancelling run {run_id}; its processes are being terminated."
+
+
+def launch_details(report: dict[str, Any], width: int = 160) -> list[str]:
+    """What a validated launch will run, for the person approving it: the resolved settings, each method's
+    effective settings, and the pipeline's notices."""
+    lines: list[str] = []
+    resolved = report.get("resolved") or {}
+    if resolved:
+        lines += ["", "Resolved: " + ", ".join(f"{k}={v}" for k, v in resolved.items())]
+    methods = report.get("methods")
+    if isinstance(methods, dict):
+        for name, settings in methods.items():
+            if isinstance(settings, dict):
+                text = ", ".join(f"{k}={v}" for k, v in settings.items() if not isinstance(v, (dict, list)))
+            else:
+                text = str(settings)
+            lines.append(f"Method {name}: {text[:width] + ('…' if len(text) > width else '')}")
+    elif methods:
+        lines.append(f"Methods: {str(methods)[:width]}…")
+    lines += [f"Note: {n}" for n in report.get("notices") or []]
+    return lines
 
 
 def summarize_report(report: dict[str, Any]) -> dict[str, Any]:

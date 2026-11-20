@@ -888,6 +888,51 @@ def test_latest_alias_and_list_filter():
     assert [r["id"] for r in listed["runs"]] == ["r1"]
 
 
+def test_list_runs_pages_past_the_cap_with_offset():
+    bridge = FakeBridge()
+    bridge.run_records = [{"id": f"r{i:03d}", "status": "completed"} for i in range(250)]
+    registry = build_ide_tools(bridge)
+    pages = [json.loads(run_tool(registry, "list_runs", limit=100, offset=o).content) for o in (0, 100, 200)]
+    assert [p["offset"] for p in pages] == [0, 100, 200]
+    assert {p["total"] for p in pages} == {250}
+    assert [len(p["runs"]) for p in pages] == [100, 100, 50]
+    assert [r["id"] for p in pages for r in p["runs"]] == [f"r{i:03d}" for i in range(250)]
+    assert json.loads(run_tool(registry, "list_runs", limit=500).content)["runs"][-1]["id"] == "r099"  # still capped
+    assert json.loads(run_tool(registry, "list_runs", offset=-5).content)["offset"] == 0
+
+
+def test_list_runs_fits_each_page_in_one_reply_and_says_where_the_next_starts():
+    from plugins.ai_assistant.tools import MAX_RESULT_CHARS
+
+    bridge = FakeBridge()
+    bridge.run_records = [
+        {
+            "id": f"{i:010x}",
+            "experiment": f"sweeps/lunar-lander-{i % 7}/20261115-{i:06d}",
+            "status": "completed",
+            "method": "ppo",
+            "environment": "LunarLander-v3",
+            "seeds": [1, 2, 3],
+            "label": f"lr-{i}",
+            "model": None,
+            "description": None,
+        }
+        for i in range(250)
+    ]
+    registry = build_ide_tools(bridge)
+    seen, offset, pages = [], 0, 0
+    while offset is not None:
+        reply = run_tool(registry, "list_runs", limit=100, offset=offset)
+        assert len(reply.content) <= MAX_RESULT_CHARS
+        page = json.loads(reply.content)  # whole JSON, never cut short
+        assert page["total"] == 250
+        assert all("model" not in r for r in page["runs"])  # empty fields left out
+        seen += [r["id"] for r in page["runs"]]
+        offset, pages = page.get("next_offset"), pages + 1
+    assert seen == [f"{i:010x}" for i in range(250)]
+    assert pages > 3  # more than 100 runs this size do not fit in a reply
+
+
 @pytest.mark.parametrize(
     "name, arguments, message",
     [
@@ -1271,11 +1316,11 @@ def test_panel_streams_a_turn_on_a_worker_thread(monkeypatch, tmp_path):
         # Clicking a tool line shows exactly what the model sent and got back; clicking again hides it.
 
         index = next(i for i, e in enumerate(panel.entries) if e["kind"] == "tool")
-        assert '"total": 0' not in panel.transcript.toPlainText()
+        assert '"total":0' not in panel.transcript.toPlainText()
         panel._on_link(QUrl(f"tool:{index}"))
-        assert '"total": 0' in panel.transcript.toPlainText() and "Arguments" in panel.transcript.toPlainText()
+        assert '"total":0' in panel.transcript.toPlainText() and "Arguments" in panel.transcript.toPlainText()
         panel._on_link(QUrl(f"tool:{index}"))
-        assert '"total": 0' not in panel.transcript.toPlainText()
+        assert '"total":0' not in panel.transcript.toPlainText()
 
         # The chat was saved after the turn and reopens in a new panel (as after an IDE restart).
         saved = panel.store.list()
@@ -3332,6 +3377,93 @@ def test_methods_in_one_run_are_overlaid_on_one_panel_per_metric(tmp_path):
     assert result.figures[0][1] == "train/reward · r1"
 
 
+def test_seeds_of_a_run_share_one_panel_per_metric_and_runs_show_their_labels(tmp_path):
+    from plugins.ai_assistant.figures import MAX_PANELS, split_metric
+
+    steps = [0, 1, 2]
+    seeded = {
+        f"ppo · seed {seed}: {metric}": (steps, [seed, seed + 1, seed + 2])
+        for seed in (1, 2)
+        for metric in ("train/reward", "eval/reward", "eval/reward_std", *(f"m/{i}" for i in range(MAX_PANELS)))
+    }
+    assert split_metric("ppo · seed 1: train/reward") == ("ppo · seed 1", "train/reward")
+
+    bridge = FakeBridge()
+    bridge.figures_dir = tmp_path
+    bridge.run_records[1]["label"] = "gamma-0.99"
+    bridge.run_records[0]["label"] = "gamma-0.95"
+    bridge.run_metrics = lambda rid: seeded
+    tools = build_ide_tools(bridge)
+
+    result = run_tool(tools, "plot_metrics", run_ids=["r1", "r2"], metrics=["eval/reward"])
+    assert not result.is_error, result.content
+    reported = json.loads(result.content)
+    # The exact name gathers both seeds on one panel and leaves eval/reward_std out.
+    assert reported["panels"] == {"eval/reward": ["ppo · seed 1: eval/reward", "ppo · seed 2: eval/reward"]}
+    assert reported["labels"] == {"r1": "gamma-0.99", "r2": "gamma-0.95"}
+    assert "omitted" not in reported
+    assert result.figures[0][1] == "eval/reward · gamma-0.99, gamma-0.95"
+
+    # More metrics than fit: the chart says which it left out instead of dropping them silently.
+    reported = json.loads(run_tool(tools, "plot_metrics", run_ids=["r1"]).content)
+    assert len(reported["panels"]) == MAX_PANELS
+    assert reported["omitted"] == [f"m/{i}" for i in range(MAX_PANELS - 3, MAX_PANELS)]
+
+
+def test_get_run_metrics_for_many_seeded_metrics_stays_readable_json():
+    from plugins.ai_assistant.tools import MAX_RESULT_CHARS
+
+    steps = list(range(0, 20000, 50))
+    many = {
+        f"ppo · seed {seed}: group/metric_{i}": (steps, [i + seed + k / 7 for k in range(len(steps))])
+        for seed in (1, 2, 3)
+        for i in range(22)
+    }
+    bridge = FakeBridge()
+    bridge.run_metrics = lambda rid: many
+    result = run_tool(build_ide_tools(bridge), "get_run_metrics", run_id="r1")
+    assert len(result.content) <= MAX_RESULT_CHARS
+    reported = json.loads(result.content)  # a reply cut mid-JSON would raise here
+    assert reported["summaries"] and len(reported["available"]) == len(many)
+    shown = [s["metric"] for s in reported["summaries"]]
+    assert not set(shown) & set(reported.get("omitted", []))
+
+
+def test_fitting_a_large_metrics_reply_keeps_most_sparkline_curves():
+    """Shaped like a real 3-seed PPO run: 66 names, 30 summaries of 12 points, across_seeds for 22 metrics."""
+    from plugins.ai_assistant.tools import LIST_BUDGET, fit_metrics_reply
+
+    seeds = [f"ppo · seed {n}" for n in (1, 2, 3)]
+    bases = [f"group_{i // 4}/metric_name_{i}" for i in range(22)]
+    curve = [[float(k * 1708 + 36), 26.263158 + k * 4.123457] for k in range(12)]
+    result = {
+        "run_id": "37d71ae175",
+        "available": sorted(f"{seed}: {b}" for seed in seeds for b in bases),
+        "summaries": [
+            {"metric": f"{seed}: {b}", "points": 411, "first": 9.0, "last": 77.312345, "min": 9.0,
+             "max": 77.312345, "mean": 42.116629, "trend": "increasing", "sampled": [list(p) for p in curve]}
+            for seed in seeds for b in bases
+        ][:30],
+        "seeds": {seed: "completed" for seed in seeds},
+        "across_seeds": {b: {"n": 3, "mean": 81.436667, "std": 7.156258,
+                             "per_seed": {seed: 77.312345 for seed in seeds}} for b in bases},
+    }
+    reply = fit_metrics_reply(result)
+    assert len(reply) <= LIST_BUDGET
+    fitted = json.loads(reply)
+    assert len(fitted["summaries"]) == 30 and "omitted" not in fitted
+    with_curves = [s for s in fitted["summaries"] if len(s.get("sampled") or []) >= 6]
+    assert len(with_curves) >= 25, len(with_curves)
+    assert fitted["summaries"][0]["sampled"][-1][0] == curve[-1][0]  # the latest point is always kept
+
+
+def test_compare_runs_with_several_seeds_has_no_empty_metrics_block():
+    bridge = FakeBridge()
+    bridge.run_metrics = lambda rid: {"ppo · seed 1: train/reward": ([0, 1], [1, 2])}
+    reported = json.loads(run_tool(build_ide_tools(bridge), "compare_runs", run_ids=["r1", "r2"]).content)
+    assert "metrics" not in reported
+
+
 # ── Sign in with OpenRouter (OAuth + PKCE) ───────────────────────────────────
 
 
@@ -3558,6 +3690,12 @@ def test_compare_runs_reports_mean_and_spread_across_seeds():
     assert reward["r1"]["mean"] == 110.0 and reward["r1"]["std"] == 10.0 and reward["r1"]["n"] == 3
     assert reward["r2"]["mean"] == 160.0 and reward["r2"]["per_seed"]["ppo · seed 3"] == 170.0
     assert "inconclusive" in result["note"]
+    # The bridge also names each seed's curves ("ppo · seed 1: eval/reward"): across_seeds covers those.
+    seeded = {"ppo · seed 1: eval/reward": ([0, 1], [0.0, 1.0]), "eval/reward": ([0, 1], [0.0, 2.0])}
+    original = bridge.run_metrics
+    bridge.run_metrics = lambda rid: seeded
+    assert list(json.loads(run_tool(build_ide_tools(bridge), "compare_runs", run_ids=["r1", "r2"]).content)["metrics"]) == ["eval/reward"]
+    bridge.run_metrics = original
     bridge.replicates = {}
     assert "across_seeds" not in json.loads(
         run_tool(build_ide_tools(bridge), "compare_runs", run_ids=["r1", "r2"]).content
@@ -3598,16 +3736,74 @@ def test_bridge_reads_each_seeds_metrics_from_the_execution_manifest(tmp_path):
             }
         )
     (execution / "manifest.json").write_text(json.dumps({"runs": runs}))
-    record = {"id": "r9", "backend": {"group": "g", "experiment_id": "cartpole-edit-on"}, "label": "edit-on"}
-    window = SimpleNamespace(
-        runs=[record], jobs=SimpleNamespace(logs_dir=results / "logs"), run_folder=lambda run: None
-    )
+    record = {
+        "id": "r9",
+        "backend": {"group": "g", "experiment_id": "cartpole-edit-on"},
+        "label": "edit-on",
+        "config": {"seed": 1},
+        "overrides": ["++variability.training_seeds=[1,2]"],
+    }
+    # The run folder holds both seeds' version folders; read alone it would give only the newest seed.
+    folder = results / "logs" / "g" / "cartpole-edit-on_20261113_abc"
+    window = SimpleNamespace(runs=[record], jobs=SimpleNamespace(logs_dir=results / "logs"), run_folder=lambda run: folder)
     bridge = WindowBridge(window, tmp_path)
     replicates = bridge.replicate_metrics("r9")
     assert list(replicates) == ["ppo · seed 1", "ppo · seed 2"]
     assert replicates["ppo · seed 2"]["metrics"]["eval/reward"] == ([0.0, 100.0], [0.0, 110.0])
-    assert set(bridge.run_metrics("r9")) == {"ppo · seed 1: eval/reward", "ppo · seed 2: eval/reward"}
-    assert bridge.runs()[0]["label"] == "edit-on"
+    metrics = bridge.run_metrics("r9")
+    assert set(metrics) == {"ppo · seed 1: eval/reward", "ppo · seed 2: eval/reward"}
+    assert metrics["ppo · seed 1: eval/reward"][1] == [0.0, 90.0]
+    summary = bridge.runs()[0]
+    assert summary["label"] == "edit-on" and summary["seeds"] == [1, 2] and "seed" not in summary
+
+
+def test_a_running_jobs_summary_says_how_many_seeds_are_done(tmp_path):
+    from plugins.ai_assistant.bridge import WindowBridge
+
+    results = tmp_path / "results"
+    execution = results / "executions" / "g" / "exp" / "abc"
+    execution.mkdir(parents=True)
+    entries = [{"method": "ppo", "training_seed": s, "status": st} for s, st in ((1, "completed"), (2, "running"), (3, "queued"))]
+    (execution / "manifest.json").write_text(json.dumps({"runs": entries}))
+    record = {"id": "r1", "status": "running", "backend": {"group": "g", "experiment_id": "exp"},
+              "overrides": ["++variability.training_seeds=[1,2,3]"]}
+    single = {"id": "r2", "status": "running", "backend": {"group": "g", "experiment_id": "exp"}}
+    window = SimpleNamespace(runs=[record, single], jobs=SimpleNamespace(logs_dir=results / "logs"))
+    runs = WindowBridge(window, tmp_path).runs()
+    assert runs[0]["seeds"] == [1, 2, 3] and runs[0]["seeds_done"] == 1
+    assert "seeds_done" not in runs[1]
+    record["status"] = "completed"
+    assert "seeds_done" not in WindowBridge(window, tmp_path).runs()[0]  # only while it runs
+
+
+def test_run_summary_takes_the_launch_seed_over_the_config_seed():
+    from plugins.ai_assistant.bridge import WindowBridge
+
+    def seeds(overrides):
+        return {k: v for k, v in WindowBridge.summary({"config": {"seed": 1}, "overrides": overrides}).items()
+                if k in ("seed", "seeds")}
+
+    assert seeds(None) == {"seed": 1}
+    assert seeds(["++seed=7"]) == {"seed": 7}
+    assert seeds(["a=1", "++variability.training_seeds=[3,4,5]"]) == {"seeds": [3, 4, 5]}
+
+
+def test_wait_and_metrics_report_every_seed_of_a_run():
+    bridge = FakeBridge()
+    bridge.replicates = {
+        "r1": {
+            f"ppo · seed {i}": {"status": "completed", "metrics": {"eval/reward": ([0, 1], [0.0, value]),
+                                                               "losses/value_loss": ([0, 1], [1.0, 0.5])}}
+            for i, value in ((1, 70.0), (2, 30.0))
+        }
+    }
+    registry = build_ide_tools(bridge)
+    run = json.loads(run_tool(registry, "wait_for_runs", run_ids=["r1"], timeout_minutes=0).content)["runs"][0]
+    assert run["seeds"] == {"ppo · seed 1": "completed", "ppo · seed 2": "completed"} and "final" not in run
+    assert run["across_seeds"]["eval/reward"]["mean"] == 50.0
+    assert run["across_seeds"]["eval/reward"]["per_seed"] == {"ppo · seed 1": 70.0, "ppo · seed 2": 30.0}
+    metrics = json.loads(run_tool(registry, "get_run_metrics", run_id="r1", metrics=["reward"]).content)
+    assert list(metrics["across_seeds"]) == ["eval/reward"]
 
 
 def _launch_window(tmp_path, **extra):
@@ -3692,6 +3888,9 @@ def test_bridge_describe_launch_validates_with_the_overrides(tmp_path):
             "experiment": name,
             "valid": not bad,
             "errors": [{"stage": "compose", "message": "no key bad"}] if bad else [],
+            "config": {"paradigm": "online_rl", "total_timesteps": 5000, "env": {"name": "cartpole"}},
+            "methods": {"ppo": {"settings": {"learning_rate": 0.1, "n_steps": 512, "policy_kwargs": {"net": [64]}}}},
+            "notices": ["4 envs"],
         }
 
     bridge.compose = compose
@@ -3702,6 +3901,10 @@ def test_bridge_describe_launch_validates_with_the_overrides(tmp_path):
         "Override: lr=0.1",
         "Override: ++variability.training_seeds=[1,2]",
         "✓ Validated by the training pipeline with these settings.",
+        "",
+        "Resolved: paradigm=online_rl, total_timesteps=5000, env=cartpole",
+        "Method ppo: learning_rate=0.1, n_steps=512",  # what will run; nested settings are left out
+        "Note: 4 envs",
     ]
     assert composed == [("g/cartpole", ["lr=0.1", "++variability.training_seeds=[1,2]"])]
     with pytest.raises(ToolError, match="no key bad"):
