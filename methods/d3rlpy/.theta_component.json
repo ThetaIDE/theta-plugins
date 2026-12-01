@@ -2,7 +2,7 @@
   "id": "d3rlpy-suite",
   "name": "d3rlpy Offline RL Suite",
   "kind": "method",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Standard offline reinforcement learning algorithms (CQL, IQL, TD3+BC, BC) powered by d3rlpy.",
   "author": "Takuma Seno & d3rlpy Contributors",
   "tags": [
@@ -16,6 +16,9 @@
   ],
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.6,<4"
+  },
   "dependencies": {
     "pip": [
       "d3rlpy>=2.8,<3",
@@ -38,6 +41,11 @@
         "checkpoint_formats": [
           "d3rlpy.d3"
         ],
+        "accepts": {
+          "dataset_path": [
+            "theta.transitions/v1"
+          ]
+        },
         "tuning": false,
         "winner_promotion": false,
         "episode_outcomes": false
@@ -75,6 +83,11 @@
         "checkpoint_formats": [
           "d3rlpy.d3"
         ],
+        "accepts": {
+          "dataset_path": [
+            "theta.transitions/v1"
+          ]
+        },
         "tuning": false,
         "winner_promotion": false,
         "episode_outcomes": false
@@ -112,6 +125,11 @@
         "checkpoint_formats": [
           "d3rlpy.d3"
         ],
+        "accepts": {
+          "dataset_path": [
+            "theta.transitions/v1"
+          ]
+        },
         "tuning": false,
         "winner_promotion": false,
         "episode_outcomes": false
@@ -149,6 +167,11 @@
         "checkpoint_formats": [
           "d3rlpy.d3"
         ],
+        "accepts": {
+          "dataset_path": [
+            "theta.transitions/v1"
+          ]
+        },
         "tuning": false,
         "winner_promotion": false,
         "episode_outcomes": false

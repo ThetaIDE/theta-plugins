@@ -118,6 +118,38 @@ def evaluate_policy_modes(model, env, *, episodes, seed, callback=None):
     return results
 
 
+def record_transitions(writer, model, local_vars):
+    """Record one vector step of training experience as SB3 saw it, before any automatic reset."""
+    import numpy as np
+    dones = np.asarray(local_vars["dones"], dtype=bool)
+    infos = local_vars["infos"]
+    # On-policy algorithms step the environment with clipped actions; off-policy ones with ``actions``.
+    actions = local_vars["clipped_actions"] if "clipped_actions" in local_vars else local_vars["actions"]
+    next_obs = np.array(local_vars["new_obs"], copy=True)
+    truncated = np.zeros(len(dones), dtype=bool)
+    for index in np.flatnonzero(dones):
+        next_obs[index] = infos[index]["terminal_observation"]
+        truncated[index] = bool(infos[index].get("TimeLimit.truncated", False))
+    writer.add(model._last_obs, actions, local_vars["rewards"], next_obs, dones & ~truncated, truncated)
+
+
+def transition_writer(cfg, context, model, env_id, *, dynamic):
+    """The run's dataset writer when the experiment asks for ``save_dataset``, else None."""
+    if not cfg.get("save_dataset"):
+        return None
+    import gymnasium as gym
+    from src.app.api.data import TransitionWriter, dataset_dir
+    if dynamic is not None:
+        raise ValueError("save_dataset records one run's experience; it does not apply to theta_dynamic runs.")
+    if not isinstance(model.observation_space, gym.spaces.Box):
+        raise ValueError("save_dataset records array observations; this environment's observations are not a Box.")
+    producer = {"group": str(cfg.get("group")), "experiment": str(cfg.get("experiment_id")),
+                "method": str(cfg.get("variability_method") or (cfg.get("agent") or {}).get("name")),
+                "seed": int(context.seed), "run_id": str(context.run_id), "algorithm": type(model).__name__}
+    return TransitionWriter(dataset_dir(context.artifacts), num_envs=model.n_envs,
+                            environment={"env_id": str(env_id)}, producer=producer)
+
+
 class EpisodeMetrics:
     """Collect every completed training episode, including between logger dumps."""
 
@@ -408,6 +440,8 @@ def execute(cfg: DictConfig, context):
             context.report_progress("transitions", self.num_timesteps - dynamic.start if dynamic else self.num_timesteps)
             context.check_cancelled()
             self.episodes.record(self.locals.get("infos", []), self.num_timesteps)
+            if recorder is not None:
+                record_transitions(recorder, self.model, self.locals)
             interval = int(model_cfg.get("monitoring_interval", 256) or 0)
             observations = self.locals.get("new_obs")
             if interval > 0 and observations is not None and self.n_calls % interval == 0:
@@ -517,6 +551,7 @@ def execute(cfg: DictConfig, context):
     if cfg.get("theta_dynamic") is not None:
         from .ppo_dynamic import Session
         dynamic = Session(model, cfg, ckpt_dir, context.seed, context)
+    recorder = transition_writer(cfg, context, model, env_id, dynamic=dynamic)
     active_model = getattr(model.policy, "theta_model_module", None)
     if active_model is None and hasattr(model.policy, "q_net"):
         active_model = getattr(model.policy.q_net, "theta_model_module", None)
@@ -609,6 +644,12 @@ def execute(cfg: DictConfig, context):
         )
         for name in checkpoint_names:
             logger.artifact(ckpt_dir / name, kind="checkpoint")
+        dataset = None
+        if recorder is not None and status == "completed":
+            # Without its manifest an interrupted run's dataset stays incomplete and unreadable.
+            dataset = recorder.close()
+            for name in recorder.chunks + ["manifest.json"]:
+                logger.artifact(recorder.directory / name, kind="dataset")
         logger.finish(status=status)
         context.remove_cleanup(cleanup_logger)
         if cb.eval_env is not None:
@@ -620,6 +661,8 @@ def execute(cfg: DictConfig, context):
     print(f"Telemetry logged to: {logger.version_dir}")
     artifacts = [{"path": str(ckpt_dir / name), "kind": "checkpoint", "format": "sb3.zip",
                   "role": "final" if name == "latest_model.zip" else "best"} for name in checkpoint_names]
+    if dataset is not None:
+        artifacts.append(dataset)
     if training_state is not None:
         artifacts.append({"path": str(training_state), "kind": "checkpoint",
                           "format": "theta.sb3-ppo-training/v1", "role": "training_state"})

@@ -1,3 +1,19 @@
+# 2.2.0
+
+Datasets are `theta.transitions/v1` directories, such as the `dataset/` folder an online run
+writes with `save_dataset: true`. Terminal and time-limit episode ends reach d3rlpy separately.
+
+When the experiment defines an evaluation (`eval_episodes`, with the environment the dataset was
+recorded in), the run evaluates in that environment through Theta's environment evaluator and logs
+`eval/reward` against `transitions`, the number of dataset transitions the evaluated learner was
+trained on. Every `eval_freq_steps` transitions, and on the whole dataset, a fresh learner with the
+same initialization trains for `n_steps` updates on the first transitions the producer experienced;
+point 0 evaluates the untrained learner. An online and an offline run evaluated at the same
+transition counts therefore compare learners that saw the same experience. The saved `.d3` bundle
+is the learner trained on the whole dataset. Every algorithm declares that it reads
+`theta.transitions/v1` at `dataset_path` (`execution_features.accepts`). Enter the producing run's
+`dataset/` directory as `dataset_path`. Requires Theta SDK 3.6.
+
 # 2.1.0
 
 Compatibility is declared once, as capability `requires` rules in the manifest. The package-level `paradigms` list, profile `compatible_paradigms`, `execution_features.input_types` and class-level `get_supported_paradigms` are gone; nothing reads them. Requires an IDE with Theta SDK 3.1 (the compatibility-requirements release); earlier IDEs reject the manifest. Algorithms block a configured `data_module`: they read the offline dataset from `dataset_path`.

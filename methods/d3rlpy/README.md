@@ -6,9 +6,15 @@ paradigm, with the vector encoder model `d3rlpy/vector`.
 
 The paradigm runner invokes `d3rlpy_backend.py:execute(cfg, context)` (execution
 contract v1). Select `d3rlpy/vector` as the method's model and set `dataset_path`
-to a Theta `DatasetWriter` transition directory. The backend loads each
-transition once, performs the selected learner's updates and records training
-losses. It never calls a simulator: training losses are not held-out evaluation.
+to a `theta.transitions/v1` dataset directory (an online run's `dataset/` folder).
+The backend performs the selected learner's updates and records training losses.
+
+With `eval_episodes` and the dataset's environment in the experiment, the run also
+evaluates in that environment and logs `eval/reward` against `transitions`: every
+`eval_freq_steps` dataset transitions, and on the whole dataset, a fresh learner with
+the same initialization trains `n_steps` updates on the first transitions the producer
+experienced. Point 0 evaluates the untrained learner. The saved bundle is the learner
+trained on the whole dataset.
 
 Agent profile keys that the selected d3rlpy algorithm accepts (`gamma`,
 `expectile`, `weight_temp`, `alpha`, ...) are passed to it; `learning_rate`

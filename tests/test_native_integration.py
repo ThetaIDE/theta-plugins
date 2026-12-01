@@ -282,14 +282,14 @@ def test_real_static_dataset_paradigm_workers(native,paradigm,model):
 
 def test_real_offline_runner_uses_explicit_transition_dataset(native):
     import numpy as np
-    from src.app.dataset_utils import DatasetWriter
+    from src.app.api.data import TransitionWriter
     dataset=native.paths.datasets/'transitions'
-    writer=DatasetWriter(dataset,env_name='cartpole')
+    writer=TransitionWriter(dataset,num_envs=1,environment={'env_id':'CartPole-v1'},producer={})
     rng=np.random.default_rng(4)
     for step in range(64):
-        obs=rng.normal(size=4).astype('float32')
-        writer.add(obs,step%2,1.0,obs+0.01,step%8==7)
-    writer.flush()
+        obs=rng.normal(size=(1,4)).astype('float32')
+        writer.add(obs,[step%2],[1.0],obs+0.01,[step%8==7],[False])
+    writer.close()
     execute(native,['-m','src.app.pipeline.provider_worker','src/app/train.py',
         'paradigm=offline_rl','agent=d3rlpy/bc','++agent.name=bc','model=d3rlpy/vector','env=gym_classic_control/cartpole',
         'dataset_path='+str(dataset),'agent.n_steps=2','agent.batch_size=8','group=native','experiment_id=offline'])
@@ -297,6 +297,49 @@ def test_real_offline_runner_uses_explicit_transition_dataset(native):
     record=json.loads(next(run.glob('*/execution.json')).read_text())
     assert record['status']=='completed' and record['metadata']['backend']=='d3rlpy'
     assert list(run.glob('*/latest_model.d3'))
+
+
+def test_offline_replay_preserves_truncated_transition(native):
+    import numpy as np
+    from src.app.api.data import TransitionReader, TransitionWriter
+
+    dataset = native.paths.datasets / 'truncated'
+    writer = TransitionWriter(dataset, num_envs=1, environment={'env_id': 'CartPole-v1'}, producer={})
+    writer.add([[0.0]], [0], [1.0], [[4.0]], [False], [True])
+    writer.close()
+    backend = package_module(native, 'd3rlpy-suite', 'd3rlpy_backend.py')
+    replay, discrete = backend.mdp_dataset(TransitionReader(dataset))
+    assert discrete and replay.transition_count == 1
+    transition = replay.sample_transition()
+    assert transition.terminal == 0.0
+    np.testing.assert_array_equal(transition.next_observation, [4.0])
+
+
+def test_online_experience_trains_and_evaluates_an_offline_learner(native):
+    """SB3 records its training experience; d3rlpy learns from prefixes of it and evaluates in the same environment."""
+    execute(native,['-m','src.app.pipeline.provider_worker','src/app/train.py',
+        'paradigm=online_rl','agent=sb3/dqn','++agent.name=dqn','model=basics/dnn','env=gym_classic_control/cartpole',
+        'env.num_envs=2','total_timesteps=64','agent.learning_starts=16','save_dataset=true','eval_episodes=1',
+        'group=native','experiment_id=collect'])
+    online=next((native.paths.results/'checkpoints/native/collect/dqn').glob('*/execution.json')).parent
+    artifact=[a for a in json.loads((online/'execution.json').read_text())['result']['artifacts'] if a['kind']=='dataset']
+    assert artifact==[{'path':str(online/'dataset'),'kind':'dataset','format':'theta.transitions/v1','transitions':64}]
+    manifest=json.loads((online/'dataset/manifest.json').read_text())
+    assert manifest['environment']=={'env_id':'CartPole-v1'} and manifest['producer']['algorithm']=='ThetaDQN'
+    execute(native,['-m','src.app.pipeline.provider_worker','src/app/train.py',
+        'paradigm=offline_rl','agent=d3rlpy/cql','++agent.name=cql','model=d3rlpy/vector','env=gym_classic_control/cartpole',
+        'dataset_path='+str(online/'dataset'),'agent.n_steps=2','agent.batch_size=8','eval_episodes=1',
+        '++eval_freq_steps=32','group=native','experiment_id=learn'])
+    offline=native.paths.results/'checkpoints/native/learn/cql'
+    record=json.loads(next(offline.glob('*/execution.json')).read_text())
+    assert record['status']=='completed' and 'eval/reward' in record['result']['metrics']
+    events=[json.loads(line) for line in next(native.paths.results.glob('logs/native/learn/cql/*/evaluation_events.jsonl')).read_text().splitlines()]
+    assert [(e['training_step'],e['event_index']) for e in events]==[(0,0),(32,1),(64,2)]
+    mismatch=subprocess.run([sys.executable,'-m','src.app.pipeline.provider_worker','src/app/train.py',
+        'paradigm=offline_rl','agent=d3rlpy/cql','++agent.name=cql','model=d3rlpy/vector','env=gym_classic_control/mountaincar',
+        'dataset_path='+str(online/'dataset'),'agent.n_steps=2','eval_episodes=1','group=native','experiment_id=mismatch'],
+        cwd=native.paths.root,capture_output=True,text=True,timeout=90)
+    assert mismatch.returncode!=0 and "the dataset was recorded in 'CartPole-v1'" in mismatch.stdout+mismatch.stderr
 
 
 def test_selected_objective_and_backend(native):

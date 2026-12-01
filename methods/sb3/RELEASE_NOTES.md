@@ -1,3 +1,12 @@
+# 2.4.0
+
+With `save_dataset: true`, every algorithm records the run's training experience as a
+`theta.transitions/v1` dataset in the run's `dataset/` folder: every environment step in order,
+with the observation before and after the action, terminal and time-limit ends kept apart, and
+the producer's transition index. Episodes still running when training ends are stored as
+truncated. A run that does not complete leaves no manifest, so its partial dataset is never read.
+The run reports the dataset as a `kind: dataset` artifact. Requires Theta SDK 3.6.
+
 # 2.3.0
 
 PPO advertises rollout-aligned transition budgets to compatible tuners. Native

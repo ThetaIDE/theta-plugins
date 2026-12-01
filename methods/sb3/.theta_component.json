@@ -2,7 +2,7 @@
   "id": "sb3-suite",
   "name": "Stable-Baselines3 Suite",
   "kind": "method",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Standard reinforcement learning algorithms (PPO, DQN, A2C, SAC) powered by Stable-Baselines3.",
   "author": "DLR-RM & SB3 Contributors",
   "tags": [
@@ -54,7 +54,10 @@
         "tuning": true,
         "winner_promotion": true,
         "episode_outcomes": true,
-        "intermediate_values": true
+        "intermediate_values": true,
+        "dataset_formats": [
+          "theta.transitions/v1"
+        ]
       },
       "resource_hints": {
         "base_memory_gib": 0.55
@@ -111,7 +114,10 @@
         "tuning": true,
         "winner_promotion": true,
         "episode_outcomes": true,
-        "intermediate_values": true
+        "intermediate_values": true,
+        "dataset_formats": [
+          "theta.transitions/v1"
+        ]
       },
       "resource_hints": {
         "base_memory_gib": 0.55
@@ -168,7 +174,10 @@
         "tuning": true,
         "winner_promotion": true,
         "episode_outcomes": true,
-        "intermediate_values": true
+        "intermediate_values": true,
+        "dataset_formats": [
+          "theta.transitions/v1"
+        ]
       },
       "resource_hints": {
         "base_memory_gib": 0.55
@@ -225,7 +234,10 @@
         "tuning": true,
         "winner_promotion": true,
         "episode_outcomes": true,
-        "intermediate_values": true
+        "intermediate_values": true,
+        "dataset_formats": [
+          "theta.transitions/v1"
+        ]
       },
       "resource_hints": {
         "base_memory_gib": 0.55
@@ -518,6 +530,6 @@
     }
   },
   "compatibility": {
-    "sdk": ">=3.5,<4"
+    "sdk": ">=3.6,<4"
   }
 }
