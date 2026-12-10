@@ -1,3 +1,21 @@
+# 2.3.0
+
+- `d3rlpy/cql_sac`: discrete CQL on SAC. d3rlpy's DiscreteSAC with CQL's conservative term on each critic, and a
+  Theta model as the whole policy, so the critic values the model's own policy and both train together.
+- `cql_sac` options: `prior` regularizes toward the policy model's `get_prior_probs` (for BlendRL, the rules' advice)
+  instead of toward maximum entropy; `actor_warmup_steps` trains the critic alone first.
+- `d3rlpy/cql` trains any Theta model that implements `get_q_values(obs)` as its critic, for discrete actions. The
+  model's Q-values are the Q-function, with no d3rlpy head on top, and its `configure_optimizer_groups` rates are
+  kept. Select the model in the method's `model:` block; the environment must name its actions
+  (`env.action_meanings`). Saved `.d3` bundles reload with the model.
+- `dataset_sizes` (experiment level): nested random whole-episode subsets, one fresh learner per size. It replaces
+  `eval_freq_steps`; the two do not combine.
+- Declares tuning, winner promotion and episode outcomes: evaluation runs through Theta's environment evaluator,
+  which records each episode's return for objectives. Tuners promote the winning settings; `.d3` bundles are not
+  kept as trial checkpoints, so held-out runs retrain from those settings.
+- The policy model's own monitoring (for BlendRL, the gate's weight on each expert) is logged at each dataset size.
+- Run metrics report training losses and `eval/reward` only.
+
 # 2.2.0
 
 Datasets are `theta.transitions/v1` directories, such as the `dataset/` folder an online run

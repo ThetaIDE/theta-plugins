@@ -13,6 +13,7 @@ import math
 import sys
 import time
 from collections import deque
+from contextlib import ExitStack
 from numbers import Real
 from collections.abc import Mapping
 from pathlib import Path
@@ -31,6 +32,41 @@ def resolve_algorithm(name, algorithms):
     if key not in algorithms:
         raise ValueError(f"Unsupported SB3 algorithm {name!r}; choose one of {', '.join(sorted(algorithms))}.")
     return algorithms[key]
+
+
+OBSERVATION_SCALINGS = ("none", "bounds")
+
+
+def observation_scaler(gym, mode):
+    """Wrap a Box-observation environment so each dimension maps its bounds onto [-1, 1].
+
+    ``bounds`` is a fixed affine map, (x - centre) / half_width, so a symmetric range keeps
+    zero and every sign; symbolic rules that compare such a feature with zero keep their
+    meaning. It needs finite bounds; there are no running statistics to save or restore.
+    """
+    if mode not in OBSERVATION_SCALINGS:
+        raise ValueError(f"observation_scaling must be one of {', '.join(OBSERVATION_SCALINGS)}; got {mode!r}.")
+    if mode == "none":
+        return lambda env: env
+    import numpy as np
+
+    class BoundScaledObservation(gym.ObservationWrapper):
+        def __init__(self, env):
+            super().__init__(env)
+            space = env.observation_space
+            if not isinstance(space, gym.spaces.Box) or not (np.all(np.isfinite(space.low))
+                                                              and np.all(np.isfinite(space.high))):
+                raise ValueError("observation_scaling: bounds needs a Box observation space with finite bounds.")
+            low, high = space.low.astype(np.float64), space.high.astype(np.float64)
+            self._centre, self._half = (high + low) / 2, (high - low) / 2
+            if np.any(self._half <= 0):
+                raise ValueError("observation_scaling: bounds needs every observation range to be nonempty.")
+            self.observation_space = gym.spaces.Box(-1.0, 1.0, space.shape, np.float32)
+
+        def observation(self, observation):
+            return ((observation - self._centre) / self._half).astype(np.float32)
+
+    return BoundScaledObservation
 
 
 def algorithm_options(agent_cfg, algorithm_class):
@@ -77,8 +113,8 @@ def linear_learning_rate(spec):
     return lambda progress: final + (initial - final) * max(0.0, min(1.0, progress))
 
 
-def evaluate_policy_modes(model, env, *, episodes, seed, callback=None):
-    """Evaluate both action rules on matched resets without consuming training RNG."""
+def evaluate_sampled_policy(model, env, *, episodes, seed, callback=None):
+    """Evaluate stochastic actions without consuming the training RNG."""
     import copy
     from stable_baselines3.common.evaluation import evaluate_policy
     from stable_baselines3.common.utils import set_random_seed
@@ -86,36 +122,35 @@ def evaluate_policy_modes(model, env, *, episodes, seed, callback=None):
 
     modes = [(module, module.training) for module in model.policy.modules()]
     action_space = model.action_space
-    results = {}
     try:
         with preserve_rng():
-            # DQN samples exploration actions from the space's own generator,
-            # which is separate from Python, NumPy and torch's global state.
+            # DQN uses the space's own generator for exploration actions.
             model.action_space = copy.deepcopy(action_space)
-            for mode, deterministic in (("greedy", True), ("sampled", False)):
-                set_random_seed(seed, using_cuda=model.device.type == "cuda")
-                model.action_space.seed(seed)
-                env.seed(seed)
-                started = time.monotonic()
-                heartbeat = [started, 0]
-                def progress(local_vars, global_vars):
-                    heartbeat[1] += 1
-                    now = time.monotonic()
-                    if now - heartbeat[0] >= 30:
-                        print(f"[Evaluation] {mode}: {heartbeat[1]} environment steps in {now - started:.1f}s", flush=True)
-                        heartbeat[0] = now
-                    if deterministic and callback is not None:
-                        callback(local_vars, global_vars)
-                rewards, _ = evaluate_policy(
-                    model, env, n_eval_episodes=episodes, deterministic=deterministic,
-                    return_episode_rewards=True, callback=progress,
-                )
-                results[mode] = [float(value) for value in rewards]
+            set_random_seed(seed, using_cuda=model.device.type == "cuda")
+            model.action_space.seed(seed)
+            env.seed(seed)
+            started = heartbeat = time.monotonic()
+            steps = 0
+
+            def progress(local_vars, global_vars):
+                nonlocal heartbeat, steps
+                steps += 1
+                now = time.monotonic()
+                if now - heartbeat >= 30:
+                    print(f"[Evaluation] sampled: {steps} environment steps in {now - started:.1f}s", flush=True)
+                    heartbeat = now
+                if callback is not None:
+                    callback(local_vars, global_vars)
+
+            rewards, lengths = evaluate_policy(
+                model, env, n_eval_episodes=episodes, deterministic=False,
+                return_episode_rewards=True, callback=progress,
+            )
+            return [float(value) for value in rewards], [int(length) for length in lengths]
     finally:
         model.action_space = action_space
         for module, training in modes:
             module.training = training
-    return results
 
 
 def record_transitions(writer, model, local_vars):
@@ -143,11 +178,42 @@ def transition_writer(cfg, context, model, env_id, *, dynamic):
         raise ValueError("save_dataset records one run's experience; it does not apply to theta_dynamic runs.")
     if not isinstance(model.observation_space, gym.spaces.Box):
         raise ValueError("save_dataset records array observations; this environment's observations are not a Box.")
+    if (cfg.get("agent") or {}).get("lookahead"):
+        raise ValueError("save_dataset records native observations; it does not combine with lookahead.")
     producer = {"group": str(cfg.get("group")), "experiment": str(cfg.get("experiment_id")),
                 "method": str(cfg.get("variability_method") or (cfg.get("agent") or {}).get("name")),
                 "seed": int(context.seed), "run_id": str(context.run_id), "algorithm": type(model).__name__}
     return TransitionWriter(dataset_dir(context.artifacts), num_envs=model.n_envs,
                             environment={"env_id": str(env_id)}, producer=producer)
+
+
+def lookahead_wrapper(agent_cfg, scaling):
+    """The environment's one-step lookahead wrapper when ``lookahead`` names one, else None.
+
+    ``lookahead`` is ``export://<package>/<name>``: a gymnasium wrapper class from the environment's
+    own package that appends each action's simulated outcome to the observation.
+    """
+    reference = agent_cfg.get("lookahead")
+    if not reference:
+        return None
+    if scaling != "none":
+        raise ValueError("lookahead appends outcomes in native units; it requires observation_scaling: none.")
+    from src.app.api.packages import configured_export
+    return configured_export(str(reference))
+
+
+def observation_wrapper(env_cfg):
+    """The environment's observation wrapper when its profile names one (``env.observation_wrapper``), else None.
+
+    ``observation_wrapper`` is ``export://<package>/<name>``: a gymnasium wrapper class from the environment's own
+    package that turns the native observation into the vector the agent reads (MiniGrid's object-level state, for
+    one). Loading it imports its module, which also registers the environment IDs it wraps.
+    """
+    reference = (env_cfg or {}).get("observation_wrapper")
+    if not reference:
+        return None
+    from src.app.api.packages import configured_export
+    return configured_export(str(reference))
 
 
 class EpisodeMetrics:
@@ -199,6 +265,7 @@ class ThetaSB3Writer:
 
 
 def execute(cfg: DictConfig, context):
+    setup_started = time.monotonic()
     from src.app.api.execution import RunResult
     if cfg.get("resume") or cfg.get("recover") or context.checkpoint:
         raise ValueError("sb3-suite supports inference reload of native .zip checkpoints; exact training resume is unsupported")
@@ -208,6 +275,10 @@ def execute(cfg: DictConfig, context):
         import torch
         torch.set_num_threads(int(os.environ['THETA_MANAGED_THREADS']))
     import torch
+    accelerator = (cfg.get("trainer") or {}).get("accelerator")
+    requires_cuda = accelerator in ("gpu", "cuda")
+    if requires_cuda and not torch.cuda.is_available():
+        raise ValueError("SB3 requires a visible CUDA device. Check the GPU allocation and the PyTorch installation.")
     print(f"[Runtime] torch_threads={torch.get_num_threads()}, interop_threads={torch.get_num_interop_threads()}", flush=True)
     model_cfg = cfg.get("model", {})
     from src.app.api.tuning import trial_monitor
@@ -288,6 +359,15 @@ def execute(cfg: DictConfig, context):
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
     final_evaluation = cfg.get("theta_final_evaluation", False)
+    eval_episodes = max(1, int(cfg.get("eval_episodes") or 5))
+    # One environment per episode: the evaluation lasts one episode, the longest.
+    eval_envs = eval_episodes if cfg.get("parallel_eval") else 1
+
+    from .sb3_monitoring import LearnTimings, UpdateProfiler, monitored_learn
+    timings = LearnTimings()
+    profile_updates = agent_cfg.get("profile_updates", 0)
+    if isinstance(profile_updates, bool) or not isinstance(profile_updates, int) or profile_updates < 0:
+        raise ValueError("agent.profile_updates must be a nonnegative integer.")
 
     # Custom SB3 Callback to bridge telemetry into the Theta-IDE telemetry run
     class ThetaMetricsCallback(BaseCallback):
@@ -299,13 +379,13 @@ def execute(cfg: DictConfig, context):
             self.last_eval = -1
             self.eval_env = None
             self.monitor_samples = []
+            self.eval_samples = []
             self.best_eval_reward = -math.inf
+            self.evaluation_seconds = 0.0
             self.last_eval_reward = None
 
-        def _model_monitor(self, observations, phase):
-            """Optional model-owned diagnostics; the runner only transports their results."""
-            import numpy as np
-            import torch
+        def _monitor_collector(self, phase):
+            """Return the optional model collector when its outputs are enabled."""
             selected = getattr(self.model.policy, "theta_model_module", None)
             if selected is None and hasattr(self.model.policy, "q_net"):
                 selected = getattr(self.model.policy.q_net, "theta_model_module", None)
@@ -317,45 +397,81 @@ def execute(cfg: DictConfig, context):
             # training/evaluation metrics still reach saved results when hidden.
             if namespace and not self.run.wants_monitor(f"{namespace}/{phase}/"):
                 return
-            obs = torch.as_tensor(observations, device=self.model.device)
-            metrics, samples = collect(obs)
-            data = {}
-            for key, value in metrics.items():
-                section, separator, name = key.partition("/")
-                data[f"{section}/{phase}/{name}" if separator else f"{phase}/{section}"] = value
-            self.run.log(data, step=int(self.num_timesteps), transitions=int(self.num_timesteps))
-            limit = int(model_cfg.get("monitoring_max_samples", 0) or 0)
-            if phase == "train" and limit > 0 and samples:
+            return collect
+
+        def _model_monitor(self, observations, phase, collect):
+            import numpy as np
+            import torch
+            with timings.phase("monitor_seconds"):
+                obs = torch.as_tensor(observations, device=self.model.device)
+                metrics, samples = collect(obs)
+                data = {}
+                for key, value in metrics.items():
+                    section, separator, name = key.partition("/")
+                    data[f"{section}/{phase}/{name}" if separator else f"{phase}/{section}"] = value
+                self.run.log(data, step=int(self.num_timesteps), transitions=int(self.num_timesteps))
+                if not samples:
+                    return
                 arrays = {key: np.asarray(value.detach().cpu() if torch.is_tensor(value) else value)
                           for key, value in samples.items()}
                 if any(len(value) != len(obs) for value in arrays.values()):
                     raise ValueError("Model monitoring sample arrays must match the observation batch size.")
-                self.monitor_samples.extend({key: value[i] for key, value in arrays.items()} for i in range(len(obs)))
-                self.monitor_samples = self.monitor_samples[-limit:]
+                limit = int(model_cfg.get("monitoring_max_samples", 0) or 0)
+                if phase == "eval":
+                    # Up to monitoring_max_samples states per evaluation (0 keeps none), so routing
+                    # can be mapped over the state space.
+                    if limit > 0:
+                        kept = min(limit, len(obs))
+                        arrays = {key: value[:kept] for key, value in arrays.items()}
+                        arrays["step"] = np.full(kept, int(self.num_timesteps), dtype=np.int64)
+                        self.eval_samples.append(arrays)
+                    return
+                if limit > 0:
+                    self.monitor_samples.extend({key: value[i] for key, value in arrays.items()} for i in range(len(obs)))
+                    self.monitor_samples = self.monitor_samples[-limit:]
 
-        def _save_model_samples(self):
-            if not self.monitor_samples:
-                return
+        def _save_samples(self, name, arrays):
             import numpy as np
             selected = getattr(self.model.policy, "theta_model_module", None)
             if selected is None and hasattr(self.model.policy, "q_net"):
                 selected = getattr(self.model.policy.q_net, "theta_model_module", None)
-            path = self.run.version_dir / "model_monitoring_samples.npz"
-            arrays = {key: np.stack([row[key] for row in self.monitor_samples]) for key in self.monitor_samples[0]}
             metadata = getattr(selected, "monitoring_metadata", None)
             if callable(metadata):
                 arrays.update(metadata())
+            names = list(env_cfg.get("observation_names") or [])
+            if names:
+                width = int(np.prod(arrays["states"].shape[1:])) if "states" in arrays else len(names)
+                if len(names) != width:
+                    raise ValueError(f"env.observation_names lists {len(names)} names for {width} observation features.")
+                arrays["observation_names"] = np.asarray(names, dtype=str)
+            path = self.run.version_dir / f"{name}.npz"
             np.savez_compressed(path, **arrays)
-            self.run.artifact(path, kind="model_monitoring_samples")
+            self.run.artifact(path, kind=name)
+
+        def _save_model_samples(self):
+            import numpy as np
+            if self.monitor_samples:
+                self._save_samples("model_monitoring_samples", {
+                    key: np.stack([row[key] for row in self.monitor_samples]) for key in self.monitor_samples[0]})
+            if self.eval_samples:
+                keys = self.eval_samples[0].keys()
+                if any(batch.keys() != keys for batch in self.eval_samples):
+                    raise ValueError("Model monitoring samples changed their arrays between evaluations.")
+                self._save_samples("eval_monitoring_samples", {
+                    key: np.concatenate([batch[key] for batch in self.eval_samples]) for key in keys})
 
         def _evaluate(self):
             from src.app.api.monitoring import preserve_rng
             # Environment construction and optional observation diagnostics must
             # also leave the training random sequence untouched.
-            with preserve_rng(), self.run.phase("testing", "Testing greedy and sampled policies",
-                                episodes=2 * max(1, int(cfg.get("eval_episodes") or 5)),
-                                transitions=int(self.num_timesteps)):
-                self._evaluate_policy()
+            started = time.monotonic()
+            try:
+                with timings.phase("evaluation_only_seconds"), preserve_rng(), self.run.phase("testing", "Testing sampled policy",
+                                    episodes=eval_episodes, environments=eval_envs,
+                                    transitions=int(self.num_timesteps)):
+                    self._evaluate_policy()
+            finally:
+                self.evaluation_seconds += time.monotonic() - started
 
         def _evaluate_policy(self):
             from stable_baselines3.common.vec_env import DummyVecEnv
@@ -363,13 +479,14 @@ def execute(cfg: DictConfig, context):
             import numpy as np
 
             if self.eval_env is None:
-                self.eval_env = DummyVecEnv([make_environment])
+                self.eval_env = DummyVecEnv([make_environment] * eval_envs)
             base = cfg.get("variability_evaluation_seed")
             if base is None:
-                base = (cfg.get("variability") or {}).get("evaluation_seed")
-            if base is None:
-                base = 10000000
-            seed = (int(base) + self.eval_index) % (2**32 - 1)
+                # A single run: offset the launch's drawn seed past its training environments' seed + i.
+                base = int(cfg.seed) + 2**15
+            # Step by the vector width and leave room for each environment's seed offset.
+            seed = (int(base) + eval_envs * self.eval_index) % (2**32 - eval_envs)
+            collect = self._monitor_collector("eval")
             eval_observations = []
             sample_rng = np.random.default_rng(seed)
             observation_count = 0
@@ -384,43 +501,43 @@ def execute(cfg: DictConfig, context):
                     if index < len(eval_observations):
                         eval_observations[index] = observation
             started = time.monotonic()
-            print(f"[Evaluation] step={self.num_timesteps}: {max(1, int(cfg.get('eval_episodes') or 5))} episodes per mode (greedy + sampled).", flush=True)
-            results = evaluate_policy_modes(self.model, self.eval_env,
-                episodes=max(1, int(cfg.get("eval_episodes") or 5)), seed=seed, callback=capture_eval)
-            print(f"[Evaluation] step={self.num_timesteps}: completed in {time.monotonic() - started:.2f}s; "
-                  + ", ".join(f"{mode}={np.mean(rewards):.1f}" for mode, rewards in results.items()), flush=True)
+            print(f"[Evaluation] step={self.num_timesteps}: {eval_episodes} sampled episodes "
+                  f"across {eval_envs} evaluation environments.", flush=True)
+            rewards, lengths = evaluate_sampled_policy(
+                self.model, self.eval_env, episodes=eval_episodes, seed=seed,
+                callback=capture_eval if collect is not None else None,
+            )
+            rollout_seconds = time.monotonic() - started
+            reward, spread = float(np.mean(rewards)), float(np.std(rewards))
+            print(f"[Evaluation] step={self.num_timesteps}: completed in {rollout_seconds:.2f}s; "
+                  f"sampled={reward:.1f}, environment_steps={sum(lengths)}", flush=True)
             if eval_observations:
-                self._model_monitor(np.stack(eval_observations), "eval")
+                self._model_monitor(np.stack(eval_observations), "eval", collect)
             step = int(self.num_timesteps)
-            metrics = {}
-            for mode, rewards in results.items():
-                metrics[f"eval/{mode}_reward"] = float(np.mean(rewards))
-                metrics[f"eval/{mode}_reward_std"] = float(np.std(rewards))
-            # The primary objective and best-checkpoint rule remain greedy.
-            reward = metrics["eval/greedy_reward"]
-            metrics.update({"eval/reward": reward, "eval/reward_std": metrics["eval/greedy_reward_std"]})
-            self.run.log(metrics, step=step, transitions=step)
+            self.run.log({"eval/reward": reward, "eval/reward_std": spread,
+                          "eval/sampled_reward": reward, "eval/sampled_reward_std": spread},
+                         step=step, transitions=step)
             self.last_eval_reward = reward
             path = self.run.version_dir / "evaluation_events.jsonl"
+            event = {"schema_version": 1,
+                     "run_id": str(cfg.get("variability_run_id") or f"{group}/{exp_id}/{agent_name}/{self.run.version_dir.name}"),
+                     "method": str(cfg.get("variability_method") or agent_name), "event_index": self.eval_index,
+                     "training_step": step, "checkpoint": "in-memory policy",
+                     "metric": "eval/reward", "metric_aliases": ["eval/sampled_reward"],
+                     "evaluation_mode": "sampled", "episode_count": len(rewards), "evaluation_seed": seed,
+                     "action_seed": seed, "seed_policy": "base plus event index times evaluation environments, with uint32 wraparound",
+                     "evaluation_envs": eval_envs,
+                     "deterministic_actions": False, "episode_outcomes": rewards,
+                     "episode_lengths": lengths, "rollout_seconds": round(rollout_seconds, 6)}
             with path.open("a", encoding="utf-8") as stream:
-                for mode, rewards in results.items():
-                    event = {"schema_version": 1,
-                         "run_id": str(cfg.get("variability_run_id") or f"{group}/{exp_id}/{agent_name}/{self.run.version_dir.name}"),
-                         "method": str(cfg.get("variability_method") or agent_name), "event_index": self.eval_index,
-                         "training_step": step, "checkpoint": "in-memory policy",
-                         "metric": "eval/reward" if mode == "greedy" else "eval/sampled_reward",
-                         "evaluation_mode": mode, "episode_count": len(rewards), "evaluation_seed": seed,
-                         "action_seed": seed,
-                         "seed_policy": "(base plus event index) modulo (2^32 minus 1); shared across modes",
-                         "deterministic_actions": mode == "greedy", "episode_outcomes": rewards}
-                    stream.write(json.dumps(event, allow_nan=False) + "\n")
+                stream.write(json.dumps(event, allow_nan=False) + "\n")
             if monitor is not None:
                 from src.app.api.tuning import objective_value
                 value = objective_value({"eval/reward": reward}, "eval/reward")
                 monitor.report(value, self.eval_index)
             if reward > self.best_eval_reward:
                 # Publish a best checkpoint only after successful completion.
-                self.model.save(str(ckpt_dir / ".best_evaluation.zip"), exclude=["train"])
+                self.model.save(str(ckpt_dir / ".best_evaluation.zip"), exclude=["train", "collect_rollouts"])
                 self.best_eval_reward = reward
             self.eval_index += 1
             self.last_eval = step
@@ -445,7 +562,9 @@ def execute(cfg: DictConfig, context):
             interval = int(model_cfg.get("monitoring_interval", 256) or 0)
             observations = self.locals.get("new_obs")
             if interval > 0 and observations is not None and self.n_calls % interval == 0:
-                self._model_monitor(observations, "train")
+                collect = self._monitor_collector("train")
+                if collect is not None:
+                    self._model_monitor(observations, "train", collect)
             freq = cfg.get("eval_freq_steps") or cfg.get("eval_freq") or max(1, total_timesteps // 4)
             # At the final rollout, SB3 has not applied its last PPO update yet.
             # Defer this evaluation to training_end so scores match saved weights.
@@ -462,7 +581,9 @@ def execute(cfg: DictConfig, context):
                 self.model.logger.dump(step=self.num_timesteps)
                 if (final_evaluation or dynamic or monitor is not None or self._evaluation_enabled()) and self.last_eval != self.num_timesteps:
                     self._evaluate()
-                self._save_model_samples()
+                if self.monitor_samples or self.eval_samples:
+                    with timings.phase("monitor_seconds"):
+                        self._save_model_samples()
             finally:
                 if self.eval_env is not None:
                     self.eval_env.close()
@@ -473,6 +594,14 @@ def execute(cfg: DictConfig, context):
     is_atari = (env_name and "atari" in str(env_name).lower()) or (
         env_id and ("ale/" in str(env_id).lower() or "atari" in str(env_id).lower())
     )
+    scaling = str(agent_cfg.get("observation_scaling", "none"))
+    if is_atari and scaling != "none":
+        raise ValueError("observation_scaling applies to vector observations; Atari frames keep scaling: none.")
+    scale_observations = observation_scaler(gym, scaling)
+    lookahead = lookahead_wrapper(agent_cfg, scaling)
+    wrap_observation = observation_wrapper(env_cfg)
+    if (lookahead is not None or wrap_observation is not None) and is_atari:
+        raise ValueError("lookahead and observation_wrapper apply to vector environments, not Atari.")
 
     def make_environment():
         if is_atari:
@@ -493,7 +622,11 @@ def execute(cfg: DictConfig, context):
             atari_pre = AtariPreprocessing(atari_raw, screen_size=84, grayscale_obs=True, frame_skip=4, scale_obs=False)
             atari_stacked = FrameStackObservation(atari_pre, stack_size=4)
             return Monitor(atari_stacked)
-        return Monitor(gym.make(env_id))
+        environment = gym.make(env_id)
+        if wrap_observation is not None:
+            environment = wrap_observation(environment)
+        environment = scale_observations(environment)
+        return Monitor(lookahead(environment) if lookahead is not None else environment)
 
     num_envs = env_cfg.get("num_envs", 1)
     if isinstance(num_envs, bool) or not isinstance(num_envs, int) or num_envs < 1:
@@ -538,8 +671,10 @@ def execute(cfg: DictConfig, context):
                                        "action_meanings": meanings}
         algo_kwargs["device"] = "cpu"
 
-    if (cfg.get('trainer') or {}).get('accelerator') == 'cpu':
-        algo_kwargs['device'] = 'cpu'
+    if requires_cuda:
+        algo_kwargs["device"] = "cuda:0"
+    elif accelerator == "cpu":
+        algo_kwargs["device"] = "cpu"
     try:
         model = AlgoClass(policy_type, env, verbose=1, **algo_kwargs)
     except BaseException as exc:
@@ -559,11 +694,13 @@ def execute(cfg: DictConfig, context):
         return f"{type(obj).__module__}.{type(obj).__qualname__}"
     model_identity = {"algorithm_class": class_name(model), "policy_class": class_name(model.policy),
                       "model_class": class_name(active_model) if active_model is not None else None,
-                      "training_envs": model.n_envs,
-                      "evaluation_protocol": {"modes": ["greedy", "sampled"],
-                          "primary_metric": "eval/reward", "primary_mode": "greedy",
-                          "episodes_per_mode": max(1, int(cfg.get("eval_episodes") or 5)),
-                          "matched_environment_seeds": True, "preserves_training_rng": True}}
+                      "training_envs": model.n_envs, "device": str(model.device),
+                      "evaluation_protocol": {"modes": ["sampled"],
+                          "primary_metric": "eval/reward", "primary_mode": "sampled",
+                          "episodes_per_mode": eval_episodes, "evaluation_envs": eval_envs,
+                          "preserves_training_rng": True}}
+    if model.device.type == "cuda":
+        model_identity["device_name"] = torch.cuda.get_device_name(model.device)
     if active_model is not None and hasattr(active_model, "policy_modules"):
         model_identity["model_components"] = [class_name(part) for part in active_model.policy_modules]
     logger.event("model", "Training model constructed", **model_identity)
@@ -572,18 +709,24 @@ def execute(cfg: DictConfig, context):
         pass
 
     cb = ThetaMetricsCallback(run=logger)
+    profiler = None
 
-    start_time = time.time()
+    start_time = time.monotonic()
     status = "failed"
     objective = None
     training_state = None
     logger.set_stage("starting", "Preparing diagnostics")
     try:
         from src.app.api.monitoring import MonitorManager
-        from .sb3_monitoring import monitored_learn
+        learn_timings = timings if isinstance(model, PPO) else None
         monitor_manager = MonitorManager(cfg, logger, active_model, algo_name, make_environment)
+        if profile_updates and (not isinstance(model, PPO) or dynamic is not None):
+            raise ValueError("agent.profile_updates applies to PPO runs without theta_dynamic.")
         if dynamic is None:
-            monitored_learn(model, monitor_manager, total_timesteps=total_timesteps, callback=cb)
+            with ExitStack() as profiling:
+                if profile_updates:
+                    profiler = profiling.enter_context(UpdateProfiler(model, profile_updates).installed())
+                monitored_learn(model, monitor_manager, timings=learn_timings, total_timesteps=total_timesteps, callback=cb)
         else:
             train = model.train
 
@@ -600,7 +743,7 @@ def execute(cfg: DictConfig, context):
             dynamic.boundary()
             model.train = train_at_boundary
             try:
-                monitored_learn(model, monitor_manager, total_timesteps=total_timesteps,
+                monitored_learn(model, monitor_manager, timings=learn_timings, total_timesteps=total_timesteps,
                                 callback=cb, reset_num_timesteps=not dynamic.start)
             finally:
                 del model.train
@@ -629,7 +772,7 @@ def execute(cfg: DictConfig, context):
             logger.event("error", f"{type(exc).__name__}: {exc}", level="error")
             raise
     finally:
-        end_time = time.time()
+        end_time = time.monotonic()
         # Save final models
         checkpoint_names = ("best_model.zip", "latest_model.zip") if status == "completed" else ()
         for name in checkpoint_names:
@@ -637,11 +780,6 @@ def execute(cfg: DictConfig, context):
                 (ckpt_dir / ".best_evaluation.zip").replace(ckpt_dir / name)
             else:
                 model.save(str(ckpt_dir / name))
-        logger.save_runtime_metadata(
-            config=OmegaConf.to_container(cfg, resolve=True),
-            training_time_seconds=end_time - start_time,
-            extra=model_identity,
-        )
         for name in checkpoint_names:
             logger.artifact(ckpt_dir / name, kind="checkpoint")
         dataset = None
@@ -650,11 +788,35 @@ def execute(cfg: DictConfig, context):
             dataset = recorder.close()
             for name in recorder.chunks + ["manifest.json"]:
                 logger.artifact(recorder.directory / name, kind="dataset")
-        logger.finish(status=status)
-        context.remove_cleanup(cleanup_logger)
         if cb.eval_env is not None:
             cb.eval_env.close()
         env.close()
+        finalized_at = time.monotonic()
+        timing = {
+            "setup_seconds": start_time - setup_started,
+            "training_seconds": max(0.0, end_time - start_time - cb.evaluation_seconds),
+            "evaluation_seconds": cb.evaluation_seconds,
+            "finalization_seconds": finalized_at - end_time,
+            "worker_seconds": finalized_at - setup_started,
+        }
+        if isinstance(model, PPO):
+            timing.update({key: timings.seconds[key] for key in
+                           ("rollout_seconds", "simulator_seconds", "update_seconds",
+                            "monitor_seconds", "evaluation_only_seconds")})
+            timing["rollout_seconds"] += timing["simulator_seconds"]
+        timing = {key: round(value, 6) for key, value in timing.items()}
+        if profiler is not None and profiler.summary is not None:
+            # Profiling inflates host time; operator, launch and sync counts are the comparison.
+            (logger.version_dir / "update_profile.txt").write_text(profiler.table(), encoding="utf-8")
+            logger.artifact(logger.version_dir / "update_profile.txt", kind="profile")
+            model_identity["update_profile"] = profiler.summary
+        logger.save_runtime_metadata(
+            config=OmegaConf.to_container(cfg, resolve=True),
+            training_time_seconds=end_time - start_time,
+            extra={**model_identity, "timing": timing},
+        )
+        logger.finish(status=status)
+        context.remove_cleanup(cleanup_logger)
 
     print(f"\n[SB3 Engine Complete] Total time: {end_time - start_time:.2f}s")
     print(f"Checkpoints saved to: {ckpt_dir}")
@@ -668,6 +830,6 @@ def execute(cfg: DictConfig, context):
                           "format": "theta.sb3-ppo-training/v1", "role": "training_state"})
     return RunResult(status=status, objective=objective,
                      metrics={"eval/reward": cb.last_eval_reward} if cb.last_eval_reward is not None else {},
-                     metric_definitions={"eval/reward": {"direction": "maximize", "meaning": "Mean greedy episodic return"}},
+                     metric_definitions={"eval/reward": {"direction": "maximize", "meaning": "Mean sampled episodic return"}},
                      artifacts=artifacts,
                      progress=context.metadata.get("progress", {"unit": "transitions", "completed": 0}))

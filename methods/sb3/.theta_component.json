@@ -2,7 +2,7 @@
   "id": "sb3-suite",
   "name": "Stable-Baselines3 Suite",
   "kind": "method",
-  "version": "2.4.0",
+  "version": "3.0.0",
   "description": "Standard reinforcement learning algorithms (PPO, DQN, A2C, SAC) powered by Stable-Baselines3.",
   "author": "DLR-RM & SB3 Contributors",
   "tags": [
@@ -14,6 +14,9 @@
   ],
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.6,<4"
+  },
   "dependencies": {
     "pip": [
       "stable-baselines3>=2.9,<2.10",
@@ -145,6 +148,11 @@
     },
     {
       "id": "sb3/ppo",
+      "preflight": "execution_hooks.py:ppo_preflight",
+      "tuning_profile_hook": "execution_hooks.py:ppo_tuning_profile",
+      "provides": [
+        "dynamic_configuration.v1"
+      ],
       "kind": "algorithm",
       "entry_point": "sb3_runner.py:execute",
       "aliases": [],
@@ -201,11 +209,6 @@
           "config": "dataset_path",
           "present": false
         }
-      ],
-      "preflight": "execution_hooks.py:ppo_preflight",
-      "tuning_profile_hook": "execution_hooks.py:ppo_tuning_profile",
-      "provides": [
-        "dynamic_configuration.v1"
       ]
     },
     {
@@ -270,8 +273,8 @@
       "monitor_catalog.py",
       "sb3_monitoring.py",
       "sb3_runner.py",
-      "theta_sb3_policy.py",
-      "ppo_dynamic.py"
+      "ppo_dynamic.py",
+      "theta_sb3_policy.py"
     ],
     "resources": [
       "requirements.txt"
@@ -343,6 +346,23 @@
             "enum": [
               "sb3"
             ]
+          },
+          "observation_scaling": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bounds"
+            ],
+            "default": "none",
+            "description": "Observation preprocessing for vector environments. bounds maps each observation dimension from its environment bounds onto [-1, 1] with a fixed affine map (symmetric ranges keep zero and sign); none passes raw observations. Training and evaluation environments use the same setting."
+          },
+          "lookahead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
           }
         }
       },
@@ -404,6 +424,23 @@
             "enum": [
               "sb3"
             ]
+          },
+          "observation_scaling": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bounds"
+            ],
+            "default": "none",
+            "description": "Observation preprocessing for vector environments. bounds maps each observation dimension from its environment bounds onto [-1, 1] with a fixed affine map (symmetric ranges keep zero and sign); none passes raw observations. Training and evaluation environments use the same setting."
+          },
+          "lookahead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
           }
         }
       },
@@ -423,6 +460,10 @@
           },
           "learning_rate": {
             "type": "string"
+          },
+          "ent_coef": {
+            "type": "number",
+            "minimum": 0
           },
           "batch_size": {
             "type": "integer"
@@ -463,9 +504,22 @@
               "sb3"
             ]
           },
-          "ent_coef": {
-            "type": "number",
-            "minimum": 0
+          "observation_scaling": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bounds"
+            ],
+            "default": "none",
+            "description": "Observation preprocessing for vector environments. bounds maps each observation dimension from its environment bounds onto [-1, 1] with a fixed affine map (symmetric ranges keep zero and sign); none passes raw observations. Training and evaluation environments use the same setting."
+          },
+          "lookahead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
           }
         }
       },
@@ -524,12 +578,26 @@
             "enum": [
               "sb3"
             ]
+          },
+          "observation_scaling": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bounds"
+            ],
+            "default": "none",
+            "description": "Observation preprocessing for vector environments. bounds maps each observation dimension from its environment bounds onto [-1, 1] with a fixed affine map (symmetric ranges keep zero and sign); none passes raw observations. Training and evaluation environments use the same setting."
+          },
+          "lookahead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
           }
         }
       }
     }
-  },
-  "compatibility": {
-    "sdk": ">=3.6,<4"
   }
 }

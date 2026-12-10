@@ -50,8 +50,12 @@ def model_optimizer_groups(model, base_lr, weight_decay=0.0):
     return groups
 
 
-class ModelLearningRateSchedule:
-    """Apply SB3's schedule proportionally to model-defined parameter groups."""
+class ThetaModelAlgorithm:
+    """Construct the Theta model on SB3's resolved device and preserve its optimizer groups."""
+
+    def _setup_model(self):
+        self.policy_kwargs = {**self.policy_kwargs, "theta_device": str(self.device)}
+        super()._setup_model()
 
     def _update_learning_rate(self, optimizers):
         super()._update_learning_rate(optimizers)
@@ -122,7 +126,12 @@ class TrainingProgressCallback(BaseCallback):
             self.logger.record(f"train/{name}", float(value))
 
 
-class ThetaPPO(ModelLearningRateSchedule, PPO):
+def _mean(values):
+    """The float64 mean of per-minibatch device scalars, read back with one sync."""
+    return torch.stack(values).double().mean().item() if values else float("nan")
+
+
+class ThetaPPO(ThetaModelAlgorithm, PPO):
     """PPO that additionally serves the opt-in model protocols.
 
     A model declaring none of them trains with SB3's own ``PPO.train``. Otherwise ``train``
@@ -188,9 +197,10 @@ class ThetaPPO(ModelLearningRateSchedule, PPO):
                 policy_loss_2 = advantages * torch.clamp(ratio, 1 - clip_range, 1 + clip_range)
                 policy_loss = -torch.min(policy_loss_1, policy_loss_2).mean()
 
-                pg_losses.append(policy_loss.item())
-                clip_fraction = torch.mean((torch.abs(ratio - 1) > clip_range).float()).item()
-                clip_fractions.append(clip_fraction)
+                # Statistics stay on the device until the update ends; each .item() here would
+                # stall the CPU on the GPU once per minibatch.
+                pg_losses.append(policy_loss.detach())
+                clip_fractions.append(torch.mean((torch.abs(ratio - 1) > clip_range).float()))
 
                 if self.clip_range_vf is None:
                     values_pred = values
@@ -199,14 +209,14 @@ class ThetaPPO(ModelLearningRateSchedule, PPO):
                         values - rollout_data.old_values, -clip_range_vf, clip_range_vf
                     )
                 value_loss = F.mse_loss(rollout_data.returns, values_pred)
-                value_losses.append(value_loss.item())
+                value_losses.append(value_loss.detach())
 
                 if entropy is None:
                     entropy_loss = -torch.mean(-log_prob)
                 else:
                     entropy_loss = -torch.mean(entropy)
 
-                entropy_losses.append(entropy_loss.item())
+                entropy_losses.append(entropy_loss.detach())
 
                 loss = policy_loss + self.ent_coef * entropy_loss + self.vf_coef * value_loss
                 if auxiliary:
@@ -218,14 +228,15 @@ class ThetaPPO(ModelLearningRateSchedule, PPO):
                         if not isinstance(term, torch.Tensor) or term.ndim != 0:
                             raise ValueError(f"Auxiliary loss {name!r} must be a scalar tensor.")
                         loss = loss + term
-                        auxiliary_losses.setdefault(name, []).append(term.item())
+                        auxiliary_losses.setdefault(name, []).append(term.detach())
 
                 with torch.no_grad():
                     log_ratio = log_prob - rollout_data.old_log_prob
-                    approx_kl_div = torch.mean((torch.exp(log_ratio) - 1) - log_ratio).cpu().numpy()
+                    approx_kl_div = torch.mean((torch.exp(log_ratio) - 1) - log_ratio)
                     approx_kl_divs.append(approx_kl_div)
 
-                if self.target_kl is not None and approx_kl_div > 1.5 * self.target_kl:
+                # The KL early stop decides whether to step, so it is the one per-minibatch sync.
+                if self.target_kl is not None and approx_kl_div.item() > 1.5 * self.target_kl:
                     continue_training = False
                     if self.verbose >= 1:
                         print(f"Early stopping at step {epoch} due to reaching max kl: {approx_kl_div:.2f}")
@@ -242,15 +253,15 @@ class ThetaPPO(ModelLearningRateSchedule, PPO):
 
         explained_var = explained_variance(self.rollout_buffer.values.flatten(), self.rollout_buffer.returns.flatten())
 
-        self.logger.record("train/entropy_loss", np.mean(entropy_losses))
-        self.logger.record("train/policy_gradient_loss", np.mean(pg_losses))
-        self.logger.record("train/value_loss", np.mean(value_losses))
-        self.logger.record("train/approx_kl", np.mean(approx_kl_divs))
-        self.logger.record("train/clip_fraction", np.mean(clip_fractions))
+        self.logger.record("train/entropy_loss", _mean(entropy_losses))
+        self.logger.record("train/policy_gradient_loss", _mean(pg_losses))
+        self.logger.record("train/value_loss", _mean(value_losses))
+        self.logger.record("train/approx_kl", _mean(approx_kl_divs))
+        self.logger.record("train/clip_fraction", _mean(clip_fractions))
         self.logger.record("train/loss", loss.item())
         self.logger.record("train/explained_variance", explained_var)
         for name, terms in auxiliary_losses.items():
-            self.logger.record(f"train/aux_loss/{name}", np.mean(terms))
+            self.logger.record(f"train/aux_loss/{name}", _mean(terms))
 
         self.logger.record("train/n_updates", self._n_updates, exclude="tensorboard")
         self.logger.record("train/clip_range", clip_range)
@@ -258,11 +269,11 @@ class ThetaPPO(ModelLearningRateSchedule, PPO):
             self.logger.record("train/clip_range_vf", clip_range_vf)
 
 
-class ThetaA2C(ModelLearningRateSchedule, A2C):
+class ThetaA2C(ThetaModelAlgorithm, A2C):
     pass
 
 
-class ThetaDQN(ModelLearningRateSchedule, DQN):
+class ThetaDQN(ThetaModelAlgorithm, DQN):
     pass
 
 
@@ -288,7 +299,8 @@ class ModelEnvironment:
         return list(self._action_meanings)
 
 
-def build_selected_model(observation_space, action_space, theta_config, theta_model, env_name, action_meanings, algorithm):
+def build_selected_model(observation_space, action_space, theta_config, theta_model, env_name, action_meanings,
+                         algorithm, device):
     from src.app.api.models import build_model
 
     cfg = OmegaConf.create(theta_config)
@@ -296,7 +308,7 @@ def build_selected_model(observation_space, action_space, theta_config, theta_mo
     for key in ("name", "architecture", "sb3_native_policy"):
         model_cfg.pop(key, None)
     environment = ModelEnvironment(observation_space, action_space, env_name, action_meanings)
-    model = build_model(theta_model, env=environment, device="cpu", cfg=cfg, **model_cfg)
+    model = build_model(theta_model, env=environment, device=device, cfg=cfg, **model_cfg)
     validate = getattr(model, "validate_engine_compatibility", None)
     if callable(validate):
         validate("sb3", algorithm)
@@ -306,17 +318,18 @@ def build_selected_model(observation_space, action_space, theta_config, theta_mo
 class ThetaActorCriticPolicy(ActorCriticPolicy):
     """Delegate SB3 PPO/A2C actions and values to the selected model."""
 
-    def __init__(self, *args, theta_config, theta_model, env_name, action_meanings=None, **kwargs):
+    def __init__(self, *args, theta_config, theta_model, env_name, action_meanings=None, theta_device="cpu", **kwargs):
         self.theta_config = theta_config
         self.theta_model = theta_model
         self.theta_env_name = env_name
         self.theta_action_meanings = action_meanings
+        self.theta_device = theta_device
         super().__init__(*args, **kwargs)
 
     def _build(self, lr_schedule):
         self.theta_model_module = build_selected_model(self.observation_space, self.action_space, self.theta_config,
                                                        self.theta_model, self.theta_env_name, self.theta_action_meanings,
-                                                       "on_policy")
+                                                       "on_policy", self.theta_device)
         for method in ("get_action_probs", "get_action_and_value"):
             if not callable(getattr(self.theta_model_module, method, None)):
                 raise ValueError(f"Model {self.theta_model!r} cannot be used with PPO/A2C: implement {method}(obs).")
@@ -375,10 +388,10 @@ class ThetaActorCriticPolicy(ActorCriticPolicy):
 
 
 class ThetaQNetwork(BasePolicy):
-    def __init__(self, observation_space, action_space, theta_config, theta_model, env_name, action_meanings):
+    def __init__(self, observation_space, action_space, theta_config, theta_model, env_name, action_meanings, device):
         super().__init__(observation_space, action_space)
         self.theta_model_module = build_selected_model(observation_space, action_space, theta_config,
-                                                       theta_model, env_name, action_meanings, "dqn")
+                                                       theta_model, env_name, action_meanings, "dqn", device)
         if not callable(getattr(self.theta_model_module, "get_q_values", None)):
             raise ValueError(f"Model {theta_model!r} cannot be used with DQN: implement get_q_values(obs).")
 
@@ -393,16 +406,17 @@ class ThetaQNetwork(BasePolicy):
 
 
 class ThetaDQNPolicy(DQNPolicy):
-    def __init__(self, *args, theta_config, theta_model, env_name, action_meanings=None, **kwargs):
+    def __init__(self, *args, theta_config, theta_model, env_name, action_meanings=None, theta_device="cpu", **kwargs):
         self.theta_config = theta_config
         self.theta_model = theta_model
         self.theta_env_name = env_name
         self.theta_action_meanings = action_meanings
+        self.theta_device = theta_device
         super().__init__(*args, **kwargs)
 
     def make_q_net(self):
         return ThetaQNetwork(self.observation_space, self.action_space, self.theta_config, self.theta_model,
-                             self.theta_env_name, self.theta_action_meanings).to(self.device)
+                             self.theta_env_name, self.theta_action_meanings, self.theta_device).to(self.theta_device)
 
     def _build(self, lr_schedule):
         super()._build(lr_schedule)

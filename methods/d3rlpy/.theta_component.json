@@ -2,8 +2,8 @@
   "id": "d3rlpy-suite",
   "name": "d3rlpy Offline RL Suite",
   "kind": "method",
-  "version": "2.2.0",
-  "description": "Standard offline reinforcement learning algorithms (CQL, IQL, TD3+BC, BC) powered by d3rlpy.",
+  "version": "2.3.0",
+  "description": "Offline RL algorithms (CQL, IQL, TD3+BC, BC) powered by d3rlpy, with Theta models as CQL critics and as the policy of discrete CQL-SAC.",
   "author": "Takuma Seno & d3rlpy Contributors",
   "tags": [
     "offline-rl",
@@ -46,9 +46,9 @@
             "theta.transitions/v1"
           ]
         },
-        "tuning": false,
-        "winner_promotion": false,
-        "episode_outcomes": false
+        "tuning": true,
+        "winner_promotion": true,
+        "episode_outcomes": true
       },
       "resource_hints": {
         "accelerator": false
@@ -88,9 +88,51 @@
             "theta.transitions/v1"
           ]
         },
-        "tuning": false,
-        "winner_promotion": false,
-        "episode_outcomes": false
+        "tuning": true,
+        "winner_promotion": true,
+        "episode_outcomes": true
+      },
+      "resource_hints": {
+        "accelerator": false
+      },
+      "aliases": [],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "offline_rl"
+          ]
+        },
+        {
+          "level": "block",
+          "config": "data_module",
+          "present": false
+        }
+      ]
+    },
+    {
+      "id": "d3rlpy/cql_sac",
+      "kind": "algorithm",
+      "entry_point": "d3rlpy_backend.py:execute",
+      "execution_contract": 1,
+      "backend": "d3rlpy",
+      "execution_features": {
+        "evaluation": "provider",
+        "resume_modes": [
+          "inference"
+        ],
+        "checkpoint_formats": [
+          "d3rlpy.d3"
+        ],
+        "accepts": {
+          "dataset_path": [
+            "theta.transitions/v1"
+          ]
+        },
+        "tuning": true,
+        "winner_promotion": true,
+        "episode_outcomes": true
       },
       "resource_hints": {
         "accelerator": false
@@ -130,9 +172,9 @@
             "theta.transitions/v1"
           ]
         },
-        "tuning": false,
-        "winner_promotion": false,
-        "episode_outcomes": false
+        "tuning": true,
+        "winner_promotion": true,
+        "episode_outcomes": true
       },
       "resource_hints": {
         "accelerator": false
@@ -172,9 +214,9 @@
             "theta.transitions/v1"
           ]
         },
-        "tuning": false,
-        "winner_promotion": false,
-        "episode_outcomes": false
+        "tuning": true,
+        "winner_promotion": true,
+        "episode_outcomes": true
       },
       "resource_hints": {
         "accelerator": false
@@ -214,7 +256,9 @@
   ],
   "payload": {
     "implementations": [
-      "d3rlpy_backend.py"
+      "d3rlpy_backend.py",
+      "theta_models.py",
+      "cql_sac.py"
     ],
     "resources": [
       "requirements.txt"
@@ -224,12 +268,14 @@
       "agent/d3rlpy/cql.yaml": "configs/agent/d3rlpy/cql.yaml",
       "agent/d3rlpy/iql.yaml": "configs/agent/d3rlpy/iql.yaml",
       "agent/d3rlpy/td3_bc.yaml": "configs/agent/d3rlpy/td3_bc.yaml",
-      "model/d3rlpy/vector.yaml": "configs/model/d3rlpy/vector.yaml"
+      "model/d3rlpy/vector.yaml": "configs/model/d3rlpy/vector.yaml",
+      "agent/d3rlpy/cql_sac.yaml": "configs/agent/d3rlpy/cql_sac.yaml"
     }
   },
   "config_paths": [
     "agent/d3rlpy/bc.yaml",
     "agent/d3rlpy/cql.yaml",
+    "agent/d3rlpy/cql_sac.yaml",
     "agent/d3rlpy/iql.yaml",
     "agent/d3rlpy/td3_bc.yaml",
     "model/d3rlpy/vector.yaml"
@@ -293,6 +339,18 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "alpha": {
+            "type": "number",
+            "minimum": 0
+          },
+          "target_update_interval": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -391,6 +449,98 @@
               "tanh",
               "elu"
             ]
+          }
+        }
+      },
+      "agent/d3rlpy/cql_sac.yaml": {
+        "type": "object",
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "d3rlpy"
+            ]
+          },
+          "learning_rate": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "n_steps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "batch_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gamma": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "alpha": {
+            "type": "number",
+            "minimum": 0
+          },
+          "target_update_interval": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "critic": {
+            "type": "object",
+            "properties": {
+              "hidden_units": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "activation": {
+                "type": "string",
+                "enum": [
+                  "relu",
+                  "tanh",
+                  "elu"
+                ]
+              }
+            }
+          },
+          "actor_learning_rate": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "critic_learning_rate": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "n_critics": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "initial_temperature": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "temp_learning_rate": {
+            "type": "number",
+            "minimum": 0
+          },
+          "prior": {
+            "type": "boolean",
+            "description": "Regularize toward the policy model's get_prior_probs (BlendRL: the rules' advice, frozen at initialization) instead of toward maximum entropy; initial_temperature weighs the KL."
+          },
+          "actor_warmup_steps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Critic-only updates before the actor starts."
           }
         }
       }

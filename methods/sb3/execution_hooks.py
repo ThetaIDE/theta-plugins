@@ -52,8 +52,8 @@ def ppo_preflight(cfg, method_name, *, paths):
 def resource_hints(cfg, *, paths):
     model = cfg.get("model") or {}
     native = model.get("sb3_native_policy", False) if hasattr(model, "get") else False
-    # The adapter fixes Theta model policies to CPU. Native policies may use a GPU.
-    return {"accelerator": bool(native)}
+    accelerator = (cfg.get("trainer") or {}).get("accelerator")
+    return {"accelerator": bool(native) or accelerator in ("gpu", "cuda")}
 
 
 def ppo_tuning_profile(cfg, *, agent, paths):

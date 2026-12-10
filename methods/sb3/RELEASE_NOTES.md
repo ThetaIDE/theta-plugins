@@ -1,3 +1,29 @@
+# 3.0.0
+
+Evaluation is sampled only. Each evaluation runs `eval_episodes` episodes with stochastic actions;
+`eval/reward` and `eval/sampled_reward` record the same mean sampled return, and the highest sampled
+mean selects `best_model.zip`. The greedy pass and `eval/greedy_reward` are removed, so objectives,
+pruning and checkpoint selection that read `eval/reward` now score the sampled policy. Each
+`evaluation_events.jsonl` record holds one sampled evaluation with episode returns and lengths, seeds
+and rollout duration. A single run's evaluation seed is offset from its drawn run seed.
+
+- `parallel_eval: true` runs one evaluation environment per episode and batches policy inference across them.
+- An environment profile's `observation_wrapper: export://<package>/<name>` wraps every environment, for
+  training and evaluation, in the environment package's observation wrapper (MiniGrid's object-level state,
+  for one). Saved datasets record the wrapped observation. It rejects Atari.
+- `lookahead: export://<package>/<name>` wraps every vector environment in the environment package's one-step
+  lookahead wrapper, which appends each action's simulated outcome to the observation. It requires
+  `observation_scaling: none` and does not combine with `save_dataset`; it rejects Atari.
+- `observation_scaling: bounds` maps each observation dimension from its finite bounds onto [-1, 1] with a
+  fixed affine map, for training and evaluation alike; symmetric ranges keep zero and sign. Atari keeps `none`.
+- Theta models train on the device SB3 resolves. `trainer.accelerator: cuda` (or `gpu`) requires a visible
+  CUDA device and requests a GPU allocation; the PPO update reads device statistics back once per update.
+- When model monitoring keeps samples (`monitoring_max_samples`), each evaluation's sampled states and the
+  model's per-state responses are saved in `eval_monitoring_samples.npz`, with `observation_names` when the
+  environment lists them.
+- `runtime.json` records setup, training, evaluation and finalization durations, and the training device.
+  PPO's `profile_updates: N` profiles updates 2 through N+1 with `torch.profiler` and writes `update_profile.txt`.
+
 # 2.4.0
 
 With `save_dataset: true`, every algorithm records the run's training experience as a

@@ -9,3 +9,5 @@ batch_size: 64
 gamma: 0.99
 tau: 0.005
 ent_coef: auto
+observation_scaling: none
+lookahead: null

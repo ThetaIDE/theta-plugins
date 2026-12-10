@@ -5,32 +5,32 @@ PPO, DQN, A2C and SAC from Stable-Baselines3 as Theta algorithm capabilities
 
 ## Evaluation
 
-Every enabled evaluation runs both action-selection modes, with the same number
-of episodes and matched environment reset seeds:
+Evaluation uses sampled actions at step zero, at the configured interval, and
+after the final training update. Each evaluation runs `eval_episodes` episodes.
+**Parallel evaluation** (`parallel_eval: true`) runs one evaluation environment
+per episode and batches policy inference across them, so an evaluation lasts as
+long as its longest episode. Environment physics steps remain serial. Setting the
+toggle off uses one evaluation environment.
+`eval/reward` and `eval/sampled_reward` record the same mean sampled return,
+with corresponding `_std` metrics. The highest sampled mean selects
+`best_model.zip`.
 
-- `eval/greedy_reward`: return with deterministic actions (argmax for discrete policies).
-- `eval/sampled_reward`: return with stochastic actions from the same frozen checkpoint.
-- Each has a corresponding `_std` metric describing spread across episodes.
-- `eval/reward` and `eval/reward_std` remain aliases for the greedy metrics, so
-  existing objectives, pruning and best-checkpoint selection keep their meaning.
+Evaluation preserves the training random state. It uses the launch's evaluation
+seed, or an offset from the run seed for single runs. With batched evaluation,
+each checkpoint advances the base seed by the evaluation environment count.
+Each record in `evaluation_events.jsonl` contains the
+episode returns and lengths, action and environment seeds, and rollout duration.
 
-Both modes run at step zero, at the configured evaluation interval, and after
-the final training update. `eval_episodes` is the episode count **per mode**;
-there is no mode flag. Evaluation uses isolated random state, so its action
-sampling does not consume the training random sequence. The base environment
-and action seed is `variability_evaluation_seed`, falling back to
-`variability.evaluation_seed` or 10000000; the evaluation index is added to it
-modulo (2^32 minus 1). The same seeds are used for both modes at each checkpoint.
-
-Per-episode outcomes, mode and seeds are saved in `evaluation_events.jsonl`.
-Greedy events retain `metric: eval/reward` for existing scoring readers; sampled
-events use `metric: eval/sampled_reward`. Runtime metadata records the protocol.
-The live and Results metric catalogs identify both return curves explicitly.
-
-Use this runner for all methods in a comparison to keep the protocol consistent.
-Compare independent training seeds; episode standard deviation is not a
-confidence interval across training runs. Include the untrained and rule-only
-baselines when measuring what a hybrid policy gains from learning.
+`runtime.json` records worker setup, training, evaluation, and finalization
+durations. PPO's `profile_updates: N` (default 0) profiles updates 2 through N+1
+with `torch.profiler`. It writes per-update operator, kernel-launch, host-sync and
+device-copy counts to `runtime.json` under `update_profile`. `update_profile.txt`
+ranks events by self time. Profiling inflates the measured update time, so compare
+the counts and use unprofiled runs for wall time. The PPO update reads device
+statistics back once per update, plus one read per minibatch for the `target_kl`
+check. The legacy `training_time_seconds` field still includes evaluation.
+The runtime also records the resolved training device and CUDA device name when
+available. Set `trainer.accelerator: cuda` to require CUDA.
 
 ## Execution contract v1
 

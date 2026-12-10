@@ -10,3 +10,7 @@ n_epochs: 10
 gamma: 0.99
 gae_lambda: 0.95
 clip_range: 0.2
+observation_scaling: none
+lookahead: null
+# Profile PPO updates 2..N+1 with torch.profiler (0 = off); writes update_profile.txt.
+profile_updates: 0

@@ -1,0 +1,15 @@
+algorithm: d3rlpy/cql_sac
+backend: d3rlpy
+learning_rate: 3e-4
+batch_size: 256
+n_steps: 30000
+n_steps_per_epoch: 1000
+gamma: 0.99
+alpha: 1.0
+target_update_interval: 2000
+n_critics: 2
+initial_temperature: 0.1
+temp_learning_rate: 0.0
+critic:
+  hidden_units: [256, 256]
+  activation: relu

@@ -10,3 +10,5 @@ gamma: 0.99
 train_freq: 4
 target_update_interval: 1000
 exploration_fraction: 0.1
+observation_scaling: none
+lookahead: null
