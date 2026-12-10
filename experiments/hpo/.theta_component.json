@@ -3,7 +3,7 @@
   "name": "HPO Pendulum examples",
   "description": "DEHB fixed search, PPO schedule replay, and population-based training on Pendulum-v1.",
   "kind": "experiment",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "storage_version": 3,
   "api_version": 1,
   "compatibility": {
@@ -13,7 +13,7 @@
     "components": [
       {
         "id": "sb3-suite",
-        "version": ">=2.3,<3"
+        "version": ">=3,<4"
       },
       "dehb",
       "pbt",
