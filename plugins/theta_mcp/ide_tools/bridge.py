@@ -9,6 +9,7 @@ the window directly. File access is confined to the workspace.
 from __future__ import annotations
 
 import csv
+import inspect
 import json
 import math
 import re
@@ -86,6 +87,16 @@ def launch_seeds(overrides: Any, config_seed: Any) -> dict[str, Any]:
     return {"seed": config_seed}
 
 
+# A method's result folders: seed_<n> and trial_<n>[/seed_<n>] since ThetaIDE 3, version_<n> before.
+RESULT_VERSION_GLOBS = ("version_*", "seed_*", "trial_*", "trial_*/seed_*")
+
+
+def result_files(method_dir: Path, name: str) -> list[Path]:
+    """`name` (metrics.csv, hparams.yaml) in each of a method folder's result versions, oldest first."""
+    found = {p for pattern in RESULT_VERSION_GLOBS for p in method_dir.glob(f"{pattern}/{name}") if p.is_file()}
+    return sorted(found, key=lambda p: p.stat().st_mtime)
+
+
 class MetricSource:
     """Reads one run's metrics: the newest metrics.csv per agent folder, else the run record's points."""
 
@@ -99,7 +110,7 @@ class MetricSource:
         agents = [p for p in sorted(self.folder.iterdir()) if p.is_dir()]
         found = []
         for agent in agents:
-            versions = sorted(agent.glob("version_*/metrics.csv"), key=lambda p: p.stat().st_mtime)
+            versions = result_files(agent, "metrics.csv")
             if versions:
                 found.append((f"{agent.name}:" if len(agents) > 1 else "", versions[-1]))
         return found
@@ -140,6 +151,21 @@ def ide_feature(owner: Any, name: str, what: str) -> Any:
     if feature is None:
         raise ToolError(f"This ThetaIDE build cannot {what} (no window.{name}). Update ThetaIDE or do it by hand.")
     return feature
+
+
+def host_window(context: Any) -> Any:
+    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.7). Test doubles
+    name it `window`."""
+    session = getattr(context, "ide_session", None)
+    return session() if callable(session) else getattr(context, "window", None)
+
+
+def takes_done(queue_current: Any) -> bool:
+    """True when the IDE's queue_current reports its outcome to a `done(run, error)` callback (ThetaIDE 3)."""
+    try:
+        return "done" in inspect.signature(queue_current).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 class WindowBridge:
@@ -236,7 +262,7 @@ class WindowBridge:
         if folder is not None:
             import yaml
 
-            candidates = sorted(folder.glob("*.yaml")) or sorted(folder.glob("*/version_*/hparams.yaml"))
+            candidates = sorted(folder.glob("*.yaml")) or [p for agent in sorted(folder.iterdir()) if agent.is_dir() for p in result_files(agent, "hparams.yaml")]
             for path in candidates[:2]:
                 try:
                     result[path.relative_to(folder).as_posix()] = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -267,14 +293,15 @@ class WindowBridge:
     def replicate_metrics(self, run_id: str) -> dict[str, dict[str, Any]]:
         """For a run launched with several seeds: '<method> · seed <n>' -> {status, metrics}. Empty otherwise.
 
-        The pipeline records each seed in results/executions/<group>/<experiment id>/<execution>/manifest.json;
+        The pipeline records each seed in <results>/executions/<group>/<experiment id>/<execution>/manifest.json,
+        with its folders relative to the workspace;
         the newest execution is the run's."""
         results, entries = self._manifest_entries(self._run(run_id))
         replicates: dict[str, dict[str, Any]] = {}
         for entry in entries:
             seed = f"{entry.get('method')} · seed {entry.get('training_seed')}"
             folder = (
-                results.parent
+                self.workspace
                 / str(entry.get("logs", ""))
                 / str(entry.get("agent", ""))
                 / str(entry.get("version", ""))
@@ -326,11 +353,11 @@ class WindowBridge:
         paths = getattr(self.window, "workspace_paths", None)
         if paths is not None:
             return Path(paths.config)
-        try:  # older IDE builds without WorkspacePaths
-            from frontend.config_tree import find_config_root
-        except ImportError:
-            return self.workspace / "in" / "config"
-        return Path(find_config_root())
+        try:  # a window-less test double: the workspace's own config folder
+            from src.app.api.workspace import WorkspacePaths
+        except ImportError:  # outside ThetaIDE
+            return self.workspace / "src" / "usr" / "config"
+        return Path(WorkspacePaths(self.workspace).config)
 
     def experiments(self) -> list[str]:
         root = self._config_root()
@@ -638,20 +665,40 @@ class WindowBridge:
             self.on_gui(lambda: self.select_experiment(f"experiment/{name}.yaml"))
         self._await_selection(name)
         try:
-            from src.app.services.config_service import LaunchError
+            from src.app.api.errors import LaunchError
         except ImportError:  # only outside ThetaIDE (tests): queue_current raises it, so the IDE has it
             LaunchError = RuntimeError
 
-        def queue() -> dict:
+        # ThetaIDE 3 checks a launch off the GUI thread and reports the run to `done`; queue_current then returns
+        # None. Older builds (and the daemon's session) return the run. This worker thread waits for the outcome.
+        outcome: dict[str, Any] = {}
+        reported = threading.Event()
+
+        def done(run: dict | None, error: Any) -> None:
+            outcome.update(run=run, error=error)
+            reported.set()
+
+        def queue() -> dict | None:
+            options: dict[str, Any] = dict(start=True, extra_overrides=extra, label=label, strict=True)
+            if takes_done(window.queue_current):
+                options["done"] = done
             try:
-                run = window.queue_current(start=True, extra_overrides=extra, label=label, strict=True)
+                return window.queue_current(**options)
             except LaunchError as exc:
                 raise ToolError(f"Cannot launch {name}: {exc}") from exc
-            if run is None:
-                raise ToolError(f"Cannot launch {name}; see the IDE's console.")
-            return run
 
         run = self.on_gui(queue)
+        if run is None and takes_done(window.queue_current):
+            deadline = time.monotonic() + SELECT_TIMEOUT_SECONDS
+            while not reported.wait(0.2):
+                if self.should_stop() or time.monotonic() > deadline:
+                    raise ToolError(f"ThetaIDE is still checking {name} before queueing it. Call list_runs to see "
+                                    "whether it was queued.")
+            run, error = outcome.get("run"), outcome.get("error")
+            if error is not None:
+                raise ToolError(f"Cannot launch {name}: {error}")
+        if run is None:
+            raise ToolError(f"Cannot launch {name}; see the IDE's console.")
         backend = run.get("backend") or {}
         return {
             "run_id": run.get("id"),

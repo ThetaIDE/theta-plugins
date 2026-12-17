@@ -82,7 +82,7 @@ Most MCP clients give up on a tool call after 60 seconds (pi's adapter and Codex
 
 ## Approvals
 
-Reading needs no approval. Anything that changes the workspace or starts compute opens an approval dialog in ThetaIDE. The dialog names the agent ("Claude Code wants to change `in/config/experiment/cartpole.yaml`") and shows the diff for file changes. If you reject a change, the agent is told not to retry it. Outside agents are always asked. The AI Assistant's **Launch and stop runs without asking** setting doesn't apply to them.
+Reading needs no approval. Anything that changes the workspace or starts compute opens an approval dialog in ThetaIDE. The dialog names the agent ("Claude Code wants to change `src/usr/config/experiment/cartpole.yaml`") and shows the diff for file changes. If you reject a change, the agent is told not to retry it. Outside agents are always asked. The AI Assistant's **Launch and stop runs without asking** setting doesn't apply to them.
 
 ## Security
 

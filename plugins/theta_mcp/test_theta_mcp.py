@@ -1133,8 +1133,10 @@ def test_the_tools_work_over_a_headless_session(tmp_path):
         def compose(self, name, overrides, callback):
             callback({"valid": True, "experiment": name, "config": {"env": "CartPole-v1", "seed": 1}, "errors": []}, None)
 
+    from src.app.workspace import WorkspacePaths
+
     workspace = tmp_path / "ws"
-    folder = workspace / "in" / "config" / "experiment" / "g"
+    folder = WorkspacePaths(workspace).config / "experiment" / "g"  # src/usr/config since ThetaIDE 3
     folder.mkdir(parents=True)
     (folder / "cartpole.yaml").write_text("experiment_id: cartpole\n", encoding="utf-8")
     session = HeadlessSession(workspace, tmp_path / ".thetaide", jobs=Jobs(), backend=Backend(),
@@ -1455,3 +1457,53 @@ def test_the_plugin_declares_a_headless_capability_with_its_own_daemon_options(t
         assert "theta-tui" in server.notes[-1]
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize("module", ["plugins.theta_mcp.ide_tools.bridge"])
+def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, module):
+    """ThetaIDE 3 checks a launch off the GUI thread: queue_current returns None and reports to `done`."""
+    import importlib
+    import threading
+
+    bridge_module = importlib.import_module(module)
+    tools = importlib.import_module(module.rsplit(".", 1)[0] + ".tools")
+    config = tmp_path / "in" / "config"
+    (config / "experiment" / "g").mkdir(parents=True)
+    (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
+    window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
+    bridge = bridge_module.WindowBridge(window, tmp_path)
+    bridge._config_root = lambda: config
+    run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
+
+    def accepted(*, start, extra_overrides, label, strict, done=None):
+        threading.Timer(0.05, done, (run, None)).start()  # the launch check finishes later, elsewhere
+
+    window.queue_current = accepted
+    result = bridge.launch("g/cartpole")
+    assert result["run_id"] == "r9" and result["results"] == "g/cartpole/1200-1115"
+
+    def refused(*, start, extra_overrides, label, strict, done=None):
+        done(None, "An active or queued job already uses these results.")
+
+    window.queue_current = refused
+    with pytest.raises(tools.ToolError, match="already uses"):
+        bridge.launch("g/cartpole")
+
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.7 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(window=window)) is window
+
+
+def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_path):
+    """ThetaIDE 3 writes <method>/seed_<n> and trial_<n>/seed_<n>; older runs wrote <method>/version_<n>."""
+    from plugins.theta_mcp.ide_tools.bridge import MetricSource, result_files
+
+    def write(folder, reward):
+        folder.mkdir(parents=True)
+        (folder / "metrics.csv").write_text(f"step,eval/reward\n0,0\n1,{reward}\n")
+
+    write(tmp_path / "ppo" / "version_0", 1)
+    write(tmp_path / "ppo" / "seed_1", 2)
+    write(tmp_path / "dqn" / "trial_3" / "seed_2", 3)
+    assert [p.parent.name for p in result_files(tmp_path / "ppo", "metrics.csv")] == ["version_0", "seed_1"]
+    assert MetricSource(tmp_path, []).load() == {"dqn:eval/reward": ([0, 1], [0.0, 3.0]),
+                                                 "ppo:eval/reward": ([0, 1], [0.0, 2.0])}

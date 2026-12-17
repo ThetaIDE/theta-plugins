@@ -703,7 +703,7 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         Tool(
             "write_file",
             "Create a workspace file, or replace one entirely. Paths starting with a config group "
-            "(experiment/, model/, env/, ...) are inside in/config. The user sees a diff and must approve it. "
+            "(experiment/, model/, env/, ...) are inside the workspace's config folder. The user sees a diff and must approve it. "
             "An experiment config is validated by the training pipeline right after it is written.",
             _schema(
                 {

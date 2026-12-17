@@ -67,7 +67,7 @@ answer better than numbers. You cannot see images, so base what you say on data 
 
 OVERVIEW = """
 ## Workspace configs
-Config files under in/config by group (names without .yaml). Experiments reference components by these \
+Config files in the workspace's config folder by group (names without .yaml). Experiments reference components by these \
 paths. Read a file before relying on its keys.
 {overview}"""
 

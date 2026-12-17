@@ -98,7 +98,7 @@ class ScenarioBridge:
 
     @staticmethod
     def _normal(path: str) -> str:
-        return path.strip().lstrip("./").removeprefix("in/config/")
+        return path.strip().lstrip("./").removeprefix("src/usr/config/").removeprefix("in/config/")
 
     def experiments(self) -> list[str]:
         return sorted(p for p in self.files if p.startswith("experiment/"))

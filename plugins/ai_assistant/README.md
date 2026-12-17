@@ -64,7 +64,7 @@ The **Why did it fail?**, **Compare last two** and **Tune it** chips under the c
 | `launch_experiment`, `stop_run` | Start or stop compute. **Each one asks for your confirmation first.** A launch can name the experiment and run it as a labelled variant, with extra overrides and several seeds; the settings are validated before you are asked |
 | `wait_for_runs` | Wait until runs finish, then report how each ended and its final metric values |
 
-Paths that start with a config group (`experiment/`, `model/`, …) refer to `in/config`. Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
+Paths that start with a config group (`experiment/`, `model/`, …) refer to the workspace's config folder (`src/usr/config`). Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
 
 ### Comparing variants
 
@@ -92,7 +92,7 @@ Chats are saved after every reply to `.thetaide/assistant/chats/` in the workspa
 
 ## Cost and prompt caching
 
-The assistant's instructions start with a compact list of every config in `in/config` (`env: gym_classic_control/cartpole, …`), so the model knows what exists without spending tool calls to find out. The instructions are sent in two parts. The stable part holds the rules and that config list, and changes only when config files do. The live IDE state comes last, so it never invalidates the stable part.
+The assistant's instructions start with a compact list of every config in the workspace's config folder (`env: gym_classic_control/cartpole, …`), so the model knows what exists without spending tool calls to find out. The instructions are sent in two parts. The stable part holds the rules and that config list, and changes only when config files do. The live IDE state comes last, so it never invalidates the stable part.
 
 - **Anthropic:** cache breakpoints go on the tools and stable instructions, and on the conversation so far. Each step of a tool loop re-reads the earlier steps from cache.
 - **OpenAI and Gemini:** these cache repeated prompt prefixes automatically, and the stable-first order maximises hits.

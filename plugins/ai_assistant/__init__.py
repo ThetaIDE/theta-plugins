@@ -15,8 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from frontend.plugins.base import Plugin, PluginManifest
-from frontend.plugins.context import PluginContext
+from src.app.api.desktop import Plugin, PluginContext, PluginManifest
 
 from .keys import KeyStore
 

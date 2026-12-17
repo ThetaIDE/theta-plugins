@@ -9,5 +9,6 @@
   "entry_point": "AIAssistantPlugin",
   "extra": {
     "has_settings": true
-  }
+  },
+  "sdk": ">=3.7,<4"
 }

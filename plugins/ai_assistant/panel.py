@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
 
 from .agent import Agent, ToolFinished, ToolStarted, TurnFinished
 from .approval import ApprovalDialog, describe_request
-from .bridge import WindowBridge
+from .bridge import WindowBridge, host_window
 from .chat_store import Chat, ChatStore
 from .figures import is_image
 from .keys import ENV_VARS, KeyStore, KeyStoreError, mask
@@ -78,7 +78,7 @@ QUICK_PROMPTS = (
 def workspace_root(context: Any):
     """The project root. The window's WorkspacePaths is authoritative: PluginContext.get_workspace_dir()
     returns the run store's parent, which is the .thetaide data folder in a normal session."""
-    paths = getattr(context.window, "workspace_paths", None)
+    paths = getattr(host_window(context), "workspace_paths", None)
     return paths.root if paths is not None else context.get_workspace_dir()
 
 
@@ -86,7 +86,7 @@ def chats_folder(context: Any):
     """<workspace>/.thetaide/assistant/chats: next to the IDE's other per-workspace state."""
     from pathlib import Path
 
-    paths = getattr(context.window, "workspace_paths", None)
+    paths = getattr(host_window(context), "workspace_paths", None)
     base = Path(paths.data_dir) if paths is not None else Path(context.get_data_dir())
     return base / "assistant" / "chats"
 
@@ -207,7 +207,7 @@ DATA_SHARING = """\
 <li>your messages and the chat so far</li>
 <li>what it reads with its tools: run configs, excerpts of training logs, metric summaries, and the \
 contents of workspace files it opens</li>
-<li>the names of the config files in <code>in/config</code></li>
+<li>the names of the workspace's config files</li>
 </ul>
 {relay}<p>Your API key is sent only to authenticate. What {provider} keeps, and for how long, is set by its API \
 terms and your account's data settings.</p>
@@ -379,7 +379,7 @@ class AssistantPanel(QWidget):
         super().__init__(parent)
         self.context = context
         self.keys = keys
-        self.bridge = WindowBridge(context.window, workspace_root(context))
+        self.bridge = WindowBridge(host_window(context), workspace_root(context))
         self.bridge.figures_dir = chats_folder(context).parent / "figures"
         self.tools: ToolRegistry = build_ide_tools(self.bridge)
         self.invoker = MainThreadInvoker(self)
@@ -1378,10 +1378,10 @@ class AssistantPanel(QWidget):
 
     def _toast(self, alert: Alert) -> None:
         """The IDE's own toast (a system notification when ThetaIDE is in the background), else the status bar."""
-        window = self.context.window
+        window = host_window(self.context)
         notifier = getattr(window, "run_notifier", None)
         try:
-            from frontend.toast import Toast
+            from src.app.api.desktop import Toast
 
             if notifier is None or not notifier.enabled("toast"):
                 raise LookupError

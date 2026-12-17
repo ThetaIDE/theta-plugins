@@ -20,10 +20,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from frontend.plugins.base import Plugin, PluginManifest
-from frontend.plugins.context import PluginContext
+from src.app.api.desktop import Plugin, PluginContext, PluginManifest
 
 from . import harnesses, project_config
+from .ide_tools.bridge import host_window
 from .server import MCPServer
 
 # Most MCP clients give up on a tool call after 60 s (pi's adapter and Codex by default), so one wait_for_runs
@@ -77,10 +77,11 @@ class ThetaMCPPlugin(Plugin):
     def make_host(self, context: PluginContext) -> Any:
         from .host import ToolHost
 
-        paths = getattr(context.window, "workspace_paths", None)
+        window = host_window(context)
+        paths = getattr(window, "workspace_paths", None)
         data = Path(paths.data_dir) if paths is not None else Path(context.get_data_dir())
         return ToolHost(
-            context.window,
+            window,
             self.workspace(),
             data / "mcp" / "figures",  # the charts plot_metrics draws for agents
             status=lambda text: context.show_status_message(text, 6000),
@@ -89,7 +90,7 @@ class ThetaMCPPlugin(Plugin):
     def workspace(self) -> Path:
         """The project root, where agents look for .mcp.json. The window's WorkspacePaths is authoritative:
         PluginContext.get_workspace_dir() returns the run store's parent, the .thetaide folder in a real session."""
-        paths = getattr(getattr(self.context, "window", None), "workspace_paths", None)
+        paths = getattr(host_window(self.context), "workspace_paths", None)
         return Path(paths.root) if paths is not None else Path(self.context.get_workspace_dir())
 
     def list_tools(self) -> list[dict[str, Any]]:
