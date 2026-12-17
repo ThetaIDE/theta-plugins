@@ -1,0 +1,7 @@
+algorithm: d3rlpy/td3_bc
+backend: d3rlpy
+learning_rate: 3e-4
+batch_size: 256
+n_steps: 50000
+alpha: 2.5
+gamma: 0.99

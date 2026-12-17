@@ -2,7 +2,7 @@
   "id": "doom-env",
   "name": "ViZDoom Environment",
   "kind": "env",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "description": "ViZDoom visual reinforcement learning environment for Doom scenario benchmarks.",
   "author": {
     "name": "ViZDoom Team"
@@ -15,8 +15,7 @@
     "reinforcement-learning",
     "visual"
   ],
-  "target_path": "in/envs/doom",
-  "config_path": "in/config/env/doom.yaml",
+  "config_path": "env/doom.yaml",
   "dependencies": {
     "components": [
       "thetalib"
@@ -25,9 +24,6 @@
       "vizdoom"
     ]
   },
-  "paradigms": [
-    "online_rl"
-  ],
   "parameter_schema": {
     "type": "object",
     "properties": {
@@ -67,6 +63,41 @@
     }
   },
   "config_paths": [
-    "in/config/env/doom.yaml"
-  ]
+    "env/doom.yaml"
+  ],
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "doom-env",
+      "kind": "env",
+      "entry_point": "env_vectorized.py:VectorizedNudgeEnv",
+      "aliases": [
+        "doom"
+      ],
+      "resource_root": ".",
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "online_rl"
+          ]
+        }
+      ]
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "env_vectorized.py",
+      "env.py",
+      "actions.py",
+      "mlp.py",
+      "valuation.py"
+    ],
+    "resources": [],
+    "configs": {
+      "env/doom.yaml": "configs/env/doom.yaml"
+    }
+  }
 }

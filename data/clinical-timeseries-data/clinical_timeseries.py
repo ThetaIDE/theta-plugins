@@ -10,8 +10,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from src.app.core.datamodule_registry import register_datamodule
-from src.app.core.interfaces import BaseDataModule
+from src.app.api.data import register_datamodule
+from src.app.api.data import BaseDataModule
 
 log = logging.getLogger(__name__)
 
@@ -59,9 +59,6 @@ def collate_clinical_batch(batch: List[Tuple[torch.Tensor, torch.Tensor]]):
 class ClinicalTimeseriesDataModule(L.LightningDataModule, BaseDataModule):
     """DataModule managing multi-variate ICU/EHR timeseries windowing, imputation, and cohort splits."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return ["supervised", "offline_rl"]
 
     def __init__(
         self,

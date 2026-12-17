@@ -2,7 +2,7 @@
   "id": "theta-validation-suite",
   "name": "Theta Validation Suite",
   "kind": "suite",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "Online-RL experiment and component conformance recipes for ThetaIDE Basics.",
   "author": {
     "name": "Theta-IDE Team"
@@ -18,25 +18,23 @@
   "dependencies": {
     "components": [
       "basic_suite"
-    ]
+    ],
+    "pip": []
   },
-  "paradigms": [
-    "online_rl"
-  ],
   "config_paths": [
-    "in/config/experiment/theta_validation/_base.yaml",
-    "in/config/experiment/theta_validation/success/online_smoke.yaml",
-    "in/config/experiment/theta_validation/failure/missing_method.yaml",
-    "in/config/experiment/theta_validation/failure/missing_agent.yaml",
-    "in/config/experiment/theta_validation/failure/missing_model.yaml",
-    "in/config/experiment/theta_validation/failure/incompatible_cql.yaml",
-    "in/config/experiment/theta_validation/failure/incompatible_iql.yaml",
-    "in/config/experiment/theta_validation/failure/incompatible_td3_bc.yaml",
-    "in/config/experiment/theta_validation/failure/incompatible_bc.yaml",
-    "in/config/experiment/theta_validation/failure/unknown_agent.yaml",
-    "in/config/experiment/theta_validation/failure/checkpoint_conflict.yaml",
-    "in/config/experiment/theta_validation/failure/invalid_checkpoint_value.yaml",
-    "in/config/experiment/theta_validation/failure/malformed_telemetry_metrics.yaml"
+    "experiment/theta_validation/_base.yaml",
+    "experiment/theta_validation/failure/checkpoint_conflict.yaml",
+    "experiment/theta_validation/failure/incompatible_bc.yaml",
+    "experiment/theta_validation/failure/incompatible_cql.yaml",
+    "experiment/theta_validation/failure/incompatible_iql.yaml",
+    "experiment/theta_validation/failure/incompatible_td3_bc.yaml",
+    "experiment/theta_validation/failure/invalid_checkpoint_value.yaml",
+    "experiment/theta_validation/failure/malformed_telemetry_metrics.yaml",
+    "experiment/theta_validation/failure/missing_agent.yaml",
+    "experiment/theta_validation/failure/missing_method.yaml",
+    "experiment/theta_validation/failure/missing_model.yaml",
+    "experiment/theta_validation/failure/unknown_agent.yaml",
+    "experiment/theta_validation/success/online_smoke.yaml"
   ],
   "test_suite": {
     "format": "theta.test-suite/v1",
@@ -44,46 +42,37 @@
       {
         "id": "gym_classic_control/cartpole",
         "title": "CartPole live environment",
-        "description": "The Basic Suite environment must expose an online-RL CartPole environment.",
-        "config_path": "in/config/env/gym_classic_control/cartpole.yaml",
+        "description": "The Basic Suite environment must expose the CartPole live environment.",
+        "config_path": "env/gym_classic_control/cartpole.yaml",
         "required": {
-          "env_id": "CartPole-v1",
-          "compatible_paradigms": [
-            "online_rl"
-          ]
+          "env_id": "CartPole-v1"
         }
       },
       {
         "id": "sb3/ppo",
         "title": "SB3 PPO algorithm",
-        "description": "PPO must retain its runner entrypoint, algorithm identity, and online-RL capability declaration.",
-        "config_path": "in/config/agent/sb3/ppo.yaml",
+        "description": "PPO must declare its algorithm capability and execution backend.",
+        "config_path": "agent/sb3/ppo.yaml",
         "required": {
-          "entrypoint": "src/usr/algorithms/sb3-suite/sb3_runner.py",
-          "algorithm": "PPO",
-          "compatible_paradigms": [
-            "online_rl"
-          ]
+          "algorithm": "sb3/ppo",
+          "backend": "sb3"
         }
       },
       {
         "id": "d3rlpy/cql",
         "title": "d3rlpy CQL algorithm",
-        "description": "CQL must retain its runner entrypoint, algorithm identity, and offline-RL capability declaration.",
-        "config_path": "in/config/agent/d3rlpy/cql.yaml",
+        "description": "CQL must declare its algorithm capability and execution backend.",
+        "config_path": "agent/d3rlpy/cql.yaml",
         "required": {
-          "entrypoint": "src/usr/algorithms/d3rlpy-suite/d3rlpy_runner.py",
-          "algorithm": "CQL",
-          "compatible_paradigms": [
-            "offline_rl"
-          ]
+          "algorithm": "d3rlpy/cql",
+          "backend": "d3rlpy"
         }
       },
       {
         "id": "basics/dnn",
         "title": "DNN model",
         "description": "The Basic Suite DNN must expose its architecture configuration.",
-        "config_path": "in/config/model/basics/dnn.yaml",
+        "config_path": "model/basics/dnn.yaml",
         "required": {
           "architecture": "dnn"
         }
@@ -92,7 +81,7 @@
         "id": "thetalib/tabular_data",
         "title": "Tabular data module",
         "description": "The data-loader adapter must remain independently configurable from a dataset environment.",
-        "config_path": "in/config/data/thetalib/tabular_data.yaml",
+        "config_path": "data/thetalib/tabular_data.yaml",
         "required": {
           "data_module": "tabular_data",
           "batch_size": 128
@@ -116,7 +105,7 @@
         "expectation": "blocked",
         "execution": "preflight",
         "blocked_reason": "The online-RL paradigm requires methods.",
-        "expected_error": "requires 'methods'"
+        "expected_error": "declares no enabled methods"
       },
       {
         "id": "missing-agent",
@@ -145,8 +134,8 @@
         "experiment": "theta_validation/failure/incompatible_cql",
         "expectation": "blocked",
         "execution": "preflight",
-        "blocked_reason": "CQL is compatible with offline RL only.",
-        "expected_error": "not allowed in paradigm 'online_rl'"
+        "blocked_reason": "CQL declares offline RL as its only paradigm.",
+        "expected_error": "requires paradigm in ['offline_rl']; got 'online_rl'"
       },
       {
         "id": "incompatible-iql",
@@ -155,8 +144,8 @@
         "experiment": "theta_validation/failure/incompatible_iql",
         "expectation": "blocked",
         "execution": "preflight",
-        "blocked_reason": "IQL is compatible with offline RL only.",
-        "expected_error": "not allowed in paradigm 'online_rl'"
+        "blocked_reason": "IQL declares offline RL as its only paradigm.",
+        "expected_error": "requires paradigm in ['offline_rl']; got 'online_rl'"
       },
       {
         "id": "incompatible-td3-bc",
@@ -165,8 +154,8 @@
         "experiment": "theta_validation/failure/incompatible_td3_bc",
         "expectation": "blocked",
         "execution": "preflight",
-        "blocked_reason": "TD3+BC is compatible with offline RL only.",
-        "expected_error": "not allowed in paradigm 'online_rl'"
+        "blocked_reason": "TD3+BC declares offline RL as its only paradigm.",
+        "expected_error": "requires paradigm in ['offline_rl']; got 'online_rl'"
       },
       {
         "id": "incompatible-bc",
@@ -175,8 +164,8 @@
         "experiment": "theta_validation/failure/incompatible_bc",
         "expectation": "blocked",
         "execution": "preflight",
-        "blocked_reason": "Behavior cloning is compatible with offline RL only.",
-        "expected_error": "not allowed in paradigm 'online_rl'"
+        "blocked_reason": "Behavior cloning declares offline RL as its only paradigm.",
+        "expected_error": "requires paradigm in ['offline_rl']; got 'online_rl'"
       },
       {
         "id": "unknown-agent",
@@ -219,5 +208,28 @@
         "expected_error": "telemetry.metrics' must be a list"
       }
     ]
-  }
+  },
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [],
+  "payload": {
+    "implementations": [],
+    "resources": [],
+    "configs": {
+      "experiment/theta_validation/_base.yaml": "configs/experiment/theta_validation/_base.yaml",
+      "experiment/theta_validation/failure/checkpoint_conflict.yaml": "configs/experiment/theta_validation/failure/checkpoint_conflict.yaml",
+      "experiment/theta_validation/failure/incompatible_bc.yaml": "configs/experiment/theta_validation/failure/incompatible_bc.yaml",
+      "experiment/theta_validation/failure/incompatible_cql.yaml": "configs/experiment/theta_validation/failure/incompatible_cql.yaml",
+      "experiment/theta_validation/failure/incompatible_iql.yaml": "configs/experiment/theta_validation/failure/incompatible_iql.yaml",
+      "experiment/theta_validation/failure/incompatible_td3_bc.yaml": "configs/experiment/theta_validation/failure/incompatible_td3_bc.yaml",
+      "experiment/theta_validation/failure/invalid_checkpoint_value.yaml": "configs/experiment/theta_validation/failure/invalid_checkpoint_value.yaml",
+      "experiment/theta_validation/failure/malformed_telemetry_metrics.yaml": "configs/experiment/theta_validation/failure/malformed_telemetry_metrics.yaml",
+      "experiment/theta_validation/failure/missing_agent.yaml": "configs/experiment/theta_validation/failure/missing_agent.yaml",
+      "experiment/theta_validation/failure/missing_method.yaml": "configs/experiment/theta_validation/failure/missing_method.yaml",
+      "experiment/theta_validation/failure/missing_model.yaml": "configs/experiment/theta_validation/failure/missing_model.yaml",
+      "experiment/theta_validation/failure/unknown_agent.yaml": "configs/experiment/theta_validation/failure/unknown_agent.yaml",
+      "experiment/theta_validation/success/online_smoke.yaml": "configs/experiment/theta_validation/success/online_smoke.yaml"
+    }
+  },
+  "config_path": "experiment/theta_validation/_base.yaml"
 }

@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import lightning as L
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from src.app.core.datamodule_registry import register_datamodule
-from src.app.core.interfaces import BaseDataModule
-from src.app.dataset_utils import DatasetReader
+from src.app.api.data import register_datamodule
+from src.app.api.data import BaseDataModule
+from src.app.api.data import DatasetReader
 
 log = logging.getLogger(__name__)
 
@@ -34,9 +34,6 @@ class OfflineReplayDataset(Dataset):
 class ReplayBufferDataModule(L.LightningDataModule, BaseDataModule):
     """General transition replay loader and chunk reader for offline reinforcement learning."""
 
-    @classmethod
-    def get_supported_paradigms(cls) -> List[str]:
-        return ["offline_rl"]
 
     def __init__(
         self,

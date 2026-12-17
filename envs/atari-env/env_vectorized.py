@@ -14,7 +14,7 @@ from gymnasium.wrappers import (
 import numpy as np
 import torch
 
-from src.app.core.env_vectorized import ActionCount, VectorizedBaseEnv
+from src.app.api.environments import ActionCount, VectorizedBaseEnv
 
 
 GAME_MAP = {
@@ -44,7 +44,8 @@ class VectorizedEnv(VectorizedBaseEnv):
         screen_size: int = 84,
         **kwargs,
     ):
-        super().__init__(mode)
+        super().__init__()
+        self.mode = mode
         self.n_envs = max(1, int(n_envs))
         self.name = name or "atari"
 

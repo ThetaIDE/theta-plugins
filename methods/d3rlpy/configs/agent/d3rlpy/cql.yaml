@@ -1,0 +1,6 @@
+algorithm: d3rlpy/cql
+backend: d3rlpy
+learning_rate: 1e-4
+batch_size: 256
+n_steps: 50000
+gamma: 0.99

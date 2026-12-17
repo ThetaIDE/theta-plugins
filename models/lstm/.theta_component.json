@@ -2,20 +2,14 @@
   "id": "lstm",
   "name": "LSTM Recurrent Neural Network",
   "kind": "model",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Long Short-Term Memory (LSTM) recurrent network architecture with temporal attention pooling.",
   "author": {
     "name": "Theta-IDE Team"
   },
-  "paradigms": [
-    "online_rl",
-    "offline_rl",
-    "supervised"
-  ],
-  "target_path": "src/usr/models/lstm",
-  "config_path": "in/config/model/basics/lstm.yaml",
+  "config_path": "model/basics/lstm.yaml",
   "config_paths": [
-    "in/config/model/basics/lstm.yaml"
+    "model/basics/lstm.yaml"
   ],
   "parameter_schema": {
     "type": "object",
@@ -38,6 +32,44 @@
       "bidirectional": {
         "type": "boolean"
       }
+    }
+  },
+  "dependencies": {
+    "components": [],
+    "pip": []
+  },
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "lstm",
+      "kind": "model",
+      "entry_point": "lstm_model.py:LSTMModel",
+      "aliases": [
+        "sepsis_lstm",
+        "basics/lstm"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "online_rl",
+            "offline_rl",
+            "supervised"
+          ]
+        }
+      ]
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "lstm_model.py"
+    ],
+    "resources": [],
+    "configs": {
+      "model/basics/lstm.yaml": "configs/model/basics/lstm.yaml"
     }
   }
 }

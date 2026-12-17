@@ -1,0 +1,14 @@
+# Stable-Baselines3 DQN (Deep Q-Network)
+algorithm: sb3/dqn
+backend: sb3
+policy: MlpPolicy
+learning_rate: 1e-4
+buffer_size: 50000
+learning_starts: 1000
+batch_size: 32
+gamma: 0.99
+train_freq: 4
+target_update_interval: 1000
+exploration_fraction: 0.1
+observation_scaling: none
+lookahead: null

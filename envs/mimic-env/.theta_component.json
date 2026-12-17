@@ -2,25 +2,21 @@
   "id": "mimic-env",
   "name": "MIMIC-III Clinical Environment Suite",
   "kind": "env",
-  "version": "1.0.1",
-  "description": "ICU sepsis benchmarks, valuation hooks, clinical rules, and transition interfaces for MIMIC-III.",
+  "version": "1.1.0",
+  "description": "ICU sepsis benchmarks, valuation hooks, and transition interfaces for MIMIC-III.",
   "author": {
     "name": "Theta Clinical Team"
   },
   "created_at": "2026-10-18T00:00:00Z",
-  "target_path": "in/envs/mimic",
-  "config_path": "in/config/env/mimic.yaml",
+  "config_path": "env/mimic.yaml",
   "dependencies": {
     "components": [
       "clinical-timeseries-data",
       "mimic-early-prediction",
       "mimic-clinical-suite"
-    ]
+    ],
+    "pip": []
   },
-  "paradigms": [
-    "supervised",
-    "offline_rl"
-  ],
   "parameter_schema": {
     "type": "object",
     "properties": {
@@ -80,6 +76,40 @@
     }
   },
   "config_paths": [
-    "in/config/env/mimic.yaml"
-  ]
+    "env/mimic.yaml"
+  ],
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "mimic-env",
+      "kind": "env",
+      "entry_point": "environment/env_vectorized.py:VectorizedNudgeEnv",
+      "aliases": [
+        "mimic"
+      ],
+      "resource_root": "environment",
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "supervised",
+            "offline_rl"
+          ]
+        }
+      ]
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "environment/env_vectorized.py",
+      "environment/generate_expert.py",
+      "environment/valuation.py"
+    ],
+    "resources": [],
+    "configs": {
+      "env/mimic.yaml": "configs/env/mimic.yaml"
+    }
+  }
 }

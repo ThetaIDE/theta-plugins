@@ -2,7 +2,10 @@ from typing import Any
 
 try:
     import torch as th
-    from nsfr.utils.common import bool_to_probs
+
+    def bool_to_probs(x):
+        """Soften Boolean predicates to probabilities (1 -> 0.99, 0 -> 0.01)."""
+        return th.where(x, 0.99, 0.01)
 except ImportError:
     th = None
     def bool_to_probs(x):

@@ -2,20 +2,14 @@
   "id": "transformer",
   "name": "Transformer Policy & Attention Networks",
   "kind": "model",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Multi-head self-attention and cross-attention transformer policy architectures with temporal attention pooling.",
   "author": {
     "name": "Theta-IDE Team"
   },
-  "paradigms": [
-    "online_rl",
-    "offline_rl",
-    "supervised"
-  ],
-  "target_path": "src/usr/models/transformer",
-  "config_path": "in/config/model/basics/transformer.yaml",
+  "config_path": "model/basics/transformer.yaml",
   "config_paths": [
-    "in/config/model/basics/transformer.yaml"
+    "model/basics/transformer.yaml"
   ],
   "parameter_schema": {
     "type": "object",
@@ -38,6 +32,64 @@
       "max_len": {
         "type": "integer"
       }
+    }
+  },
+  "dependencies": {
+    "components": [],
+    "pip": []
+  },
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "transformer",
+      "kind": "model",
+      "entry_point": "transformer_model.py:SepsisTransformerPolicy",
+      "aliases": [
+        "sepsis_transformer",
+        "basics/transformer"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "online_rl",
+            "offline_rl",
+            "supervised"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cross_attention",
+      "kind": "model",
+      "entry_point": "transformer_model.py:CrossAttentionSepsisPolicy",
+      "aliases": [
+        "cross_attention_transformer",
+        "sepsis_cross_attention"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "online_rl",
+            "offline_rl",
+            "supervised"
+          ]
+        }
+      ]
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "transformer_model.py",
+      "__init__.py"
+    ],
+    "resources": [],
+    "configs": {
+      "model/basics/transformer.yaml": "configs/model/basics/transformer.yaml"
     }
   }
 }

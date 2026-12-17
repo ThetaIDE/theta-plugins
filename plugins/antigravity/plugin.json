@@ -1,12 +1,13 @@
 {
   "id": "antigravity",
   "name": "Antigravity Agent",
-  "version": "0.1.5",
+  "version": "1.2.0",
   "description": "Integrated Google Antigravity Agent for pair programming and codebase assistance with full-panel and sidepane modes.",
   "author": "Antigravity Team",
   "default_enabled": true,
   "icon": "antigravity",
   "entry_point": "AntigravityPlugin",
+  "sdk": ">=3.0,<4",
   "extra": {
     "has_settings": true
   }

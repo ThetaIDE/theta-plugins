@@ -1,0 +1,10 @@
+name: gym_classic_control/acrobot
+monitor_metric: "eval/reward"
+preprocess_on_load: false
+env_id: Acrobot-v1
+num_envs: 1
+num_steps: 500
+gamma: 0.99
+gae_lambda: 0.95
+
+default_plots: [convergence, losses, reports]

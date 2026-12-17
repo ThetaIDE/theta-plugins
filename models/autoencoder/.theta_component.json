@@ -2,26 +2,21 @@
   "id": "autoencoder",
   "name": "Dense & Sequence Autoencoders",
   "kind": "model",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Dense and sequence autoencoder architectures for unsupervised representation learning.",
   "author": {
     "name": "Theta-IDE Team"
   },
-  "paradigms": [
-    "unsupervised",
-    "supervised"
-  ],
-  "target_path": "src/usr/models/autoencoder",
-  "config_path": "in/config/model/basics/autoencoder.yaml",
+  "config_path": "model/basics/autoencoder.yaml",
   "config_paths": [
-    "in/config/model/basics/autoencoder.yaml",
-    "in/config/model/basics/dense_autoencoder.yaml"
+    "model/basics/autoencoder.yaml",
+    "model/basics/dense_autoencoder.yaml"
   ],
   "parameter_schema": {
     "type": "object",
     "properties": {},
     "x-theta-config-schemas": {
-      "in/config/model/basics/autoencoder.yaml": {
+      "model/basics/autoencoder.yaml": {
         "type": "object",
         "properties": {
           "latent_dim": {
@@ -35,7 +30,7 @@
           }
         }
       },
-      "in/config/model/basics/dense_autoencoder.yaml": {
+      "model/basics/dense_autoencoder.yaml": {
         "type": "object",
         "properties": {
           "latent_dim": {
@@ -49,6 +44,73 @@
           }
         }
       }
+    }
+  },
+  "dependencies": {
+    "components": [],
+    "pip": []
+  },
+  "storage_version": 3,
+  "api_version": 1,
+  "capabilities": [
+    {
+      "id": "autoencoder",
+      "kind": "model",
+      "entry_point": "autoencoder_model.py:SequenceAutoencoder",
+      "aliases": [
+        "sequence_autoencoder",
+        "seq_autoencoder",
+        "basics/autoencoder"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "unsupervised",
+            "supervised"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dense_autoencoder",
+      "kind": "model",
+      "entry_point": "autoencoder_model.py:DenseAutoencoder",
+      "aliases": [
+        "mlp_autoencoder",
+        "basics/dense_autoencoder"
+      ],
+      "requires": [
+        {
+          "level": "block",
+          "config": "paradigm",
+          "in": [
+            "unsupervised",
+            "supervised"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AutoencoderLightningModule",
+      "kind": "component",
+      "entry_point": "training.py:AutoencoderLightningModule",
+      "aliases": [
+        "autoencoder_training"
+      ]
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "autoencoder_model.py",
+      "training.py"
+    ],
+    "resources": [],
+    "configs": {
+      "model/basics/autoencoder.yaml": "configs/model/basics/autoencoder.yaml",
+      "model/basics/dense_autoencoder.yaml": "configs/model/basics/dense_autoencoder.yaml"
     }
   }
 }

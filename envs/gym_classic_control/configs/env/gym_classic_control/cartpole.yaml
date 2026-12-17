@@ -1,0 +1,12 @@
+name: gym_classic_control/cartpole
+monitor_metric: "eval/reward"
+preprocess_on_load: false
+env_id: CartPole-v1
+symbolic_name: cartpole
+action_meanings: [left, right]
+num_envs: 4
+num_steps: 500
+gamma: 0.99
+gae_lambda: 0.95
+
+default_plots: [convergence, losses, reports]

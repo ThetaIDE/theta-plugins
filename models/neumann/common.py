@@ -1,22 +1,30 @@
 import os
 
-from neumann.message_passing import MessagePassingModule
-from neumann.neumann import NEUMANN
-from neumann.reasoning_graph import ReasoningGraphModule
-from neumann.soft_logic import SoftLogic
-from nsfr.facts_converter import FactsConverter
-from nsfr.utils.logic import build_infer_module, get_blender_lang, get_lang
-from nsfr.valuation import ValuationModule
+
+from .message_passing import MessagePassingModule
+from .neumann import NEUMANN
+from .reasoning_graph import ReasoningGraphModule
+from .soft_logic import SoftLogic
+from src.app.api.packages import provider_export
+FactsConverter = provider_export('nsfr', 'FactsConverter')
+from src.app.api.packages import provider_export
+build_infer_module = provider_export('nsfr', 'build_infer_module')
+get_blender_lang = provider_export('nsfr', 'get_blender_lang')
+get_lang = provider_export('nsfr', 'get_lang')
+from src.app.api.packages import provider_export
+ValuationModule = provider_export('nsfr', 'ValuationModule')
+resolve_ruleset = provider_export('nsfr', 'resolve_ruleset')
 
 
 def get_neumann_model(env_name: str, rules: str, device: str, train=True, explain=False):
     current_path = os.path.dirname(__file__)
     lark_path = os.path.join(current_path, 'lark/exp.lark')
-    lang_base_path = f"in/rules/{env_name}/"
+    resource = resolve_ruleset(env_name, rules)
+    lang_base_path = str(resource.directory.parent) + "/"
 
-    lang, clauses, bk, atoms = get_lang(lark_path, lang_base_path, rules)
+    lang, clauses, bk, atoms = get_lang(lark_path, lang_base_path, resource.name)
 
-    val_fn_path = f"in/envs/{env_name}/valuation.py"
+    val_fn_path = str(resource.valuation_path)
     val_module = ValuationModule(val_fn_path, lang, device)
 
     # FC = FactsConverter(lang=lang, valuation_module=val_module, atoms=atoms, bk=bk, device=device)
@@ -36,14 +44,15 @@ def get_neumann_model(env_name: str, rules: str, device: str, train=True, explai
     return neumann
 
 
-def get_blender_neumann_model(env_name: str, rules: str, device: str, train=False, mode='normal'):
+def get_blender_neumann_model(env_name: str, rules: str, device: str, train=False, mode='normal', explain=False):
     current_path = os.path.dirname(__file__)
     lark_path = os.path.join(current_path, 'lark/exp.lark')
-    lang_base_path = f"in/rules/{env_name}/"
+    resource = resolve_ruleset(env_name, rules)
+    lang_base_path = str(resource.directory.parent) + "/"
 
-    lang, clauses, bk, atoms = get_blender_lang(lark_path, lang_base_path, rules)
+    lang, clauses, bk, atoms = get_blender_lang(lark_path, lang_base_path, resource.name)
 
-    val_fn_path = f"in/envs/{env_name}/valuation.py"
+    val_fn_path = str(resource.valuation_path)
     val_module = ValuationModule(val_fn_path, lang, device)
 
     FC = FactsConverter(lang=lang, valuation_module=val_module, device=device)
