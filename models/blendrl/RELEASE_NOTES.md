@@ -1,3 +1,7 @@
+# BlendRL 1.4.2
+
+- Submodels are named only by `name`, as the config language says: the default profile's symbolic module is `symbolic: {name: nsfr}`. `type` and `architecture` on `symbolic`, `neural` and `blender_model` no longer name a model; rename them to `name`.
+
 # BlendRL 1.4.1
 
 - Routing metrics name experts by type instead of module position: `logic_0`/`neural_1` become `logic`/`neural`, and repeated types are numbered within the type (`logic_1`, `logic_2`). The redundant per-type `weight_mean` is emitted only for repeated types. Metrics recorded by earlier versions keep their old names.

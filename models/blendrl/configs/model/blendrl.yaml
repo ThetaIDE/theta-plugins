@@ -18,5 +18,5 @@ neural:
   hidden_sizes: [256, 256]
 
 symbolic:
-  type: nsfr
+  name: nsfr
   rules: default

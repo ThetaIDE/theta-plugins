@@ -69,7 +69,7 @@ def module_types(config):
     if modules is None and (symbolic is not None or neural is not None):
         modules = []
         if symbolic is not None:
-            kind = (symbolic.get("type") or symbolic.get("name") or symbolic.get("reasoner")) if isinstance(symbolic, dict) else None
+            kind = symbolic.get("name") if isinstance(symbolic, dict) else None
             modules.append({"type": kind or config.get("reasoner", "nsfr")})
         if neural is not None:
             modules.append({"module_type": "neural"})
