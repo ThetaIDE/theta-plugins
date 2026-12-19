@@ -20,6 +20,7 @@ BUNDLE = 'a' * 64
 
 def test_interactive_launcher_prepares_uploads_and_forwards_quoted_compute_command(tmp_path, monkeypatch):
     events = []
+    compute_command = shlex.join(['venv/bin/python', 'run_pipeline.py', 'group/Smoke Test'])
     site = {'resources': {'cores': 4}, 'execution': {'runtime': 'scratch'}, 'interactive_allocation': {
         'prepare': ['network-setup'], 'command': ['allocation-helper', '--']}}
     connection = {'remote_root': '/home/test/theta space', 'python': '/home/test/theta space/venv/bin/python'}
@@ -28,7 +29,7 @@ def test_interactive_launcher_prepares_uploads_and_forwards_quoted_compute_comma
     monkeypatch.setattr(sites, 'connection', lambda *_: connection)
     monkeypatch.setattr(sites, 'load_site', lambda *_: site)
     monkeypatch.setattr(subprocess, 'run', lambda argv, **_: events.append(('prepare', argv)))
-    monkeypatch.setattr(sites, 'push', lambda *_, **_k: events.append(('push',)) or {'bundle_sha256': BUNDLE})
+    monkeypatch.setattr(sites, 'push', lambda *_, **_k: events.append(('push',)) or {'bundle_sha256': BUNDLE, 'compute_command': compute_command})
     monkeypatch.setattr(os, 'execvp', lambda program, argv: events.append(('exec', program, argv)))
 
     assert commands.launch_in_terminal(tmp_path, 'cluster/default', 'group/Smoke Test') == 0
@@ -39,7 +40,8 @@ def test_interactive_launcher_prepares_uploads_and_forwards_quoted_compute_comma
     assert shlex.split(argv[2]) == [
         '--ntasks=1', '--cpus-per-task=4', '--time=0:15:00', '--chdir=/home/test/theta space',
         'srun', '--nodes=1', '--ntasks=1', '--cpus-per-task=4', '--chdir=/home/test/theta space',
-        'env', f'{commands.INTERACTIVE_BUNDLE_ENV}={BUNDLE}', 'venv/bin/python', 'run_pipeline.py', 'group/Smoke Test',
+        'env', f'{commands.INTERACTIVE_BUNDLE_ENV}={BUNDLE}',
+        'flock', commands.LAUNCH_LOCK, 'bash', '-c', compute_command,
     ]
 
 
@@ -47,16 +49,17 @@ def test_interactive_submit_uses_current_step_and_skips_sbatch(tmp_path, monkeyp
     root, _, _, cfg = managed(tmp_path)
     cfg.site.interactive_allocation = {'command': ['allocation-helper']}
     manifest = sites.current_bundle(root)
+    launch = {'id': 'a' * 32}
     monkeypatch.setenv('SLURM_JOB_ID', '721')
     monkeypatch.setenv(commands.INTERACTIVE_BUNDLE_ENV, manifest['bundle_sha256'])
 
     with pytest.raises(ValueError, match='compute step'):
-        execution.submit(root, 'g/e', [], cfg)
+        execution.submit(root, 'g/e', [], cfg, launch=launch)
 
     monkeypatch.setenv('SLURM_STEP_ID', '0')
     monkeypatch.setenv(commands.INTERACTIVE_BUNDLE_ENV, BUNDLE)
     with pytest.raises(ValueError, match='bundle changed'):
-        execution.submit(root, 'g/e', [], cfg)
+        execution.submit(root, 'g/e', [], cfg, launch=launch)
 
     monkeypatch.setenv(commands.INTERACTIVE_BUNDLE_ENV, manifest['bundle_sha256'])
     def run(argv, *, cwd):
@@ -64,7 +67,8 @@ def test_interactive_submit_uses_current_step_and_skips_sbatch(tmp_path, monkeyp
         assert argv[0] == '/bin/bash'
         assert argv[1].endswith('/job.sbatch')
         assert 'unset THETA_CONFIG_SNAPSHOT THETA_INPUTS_SNAPSHOT THETA_PIPELINE_PID' in Path(argv[1]).read_text()
-        receipt, = (root / 'src/usr/results/sites').glob('*/submission.json')
+        from src.app.api.workspace import WorkspacePaths
+        receipt, = (WorkspacePaths(root).results / 'sites').glob('*/submission.json')
         record = json.loads(receipt.read_text())
         assert record['job_id'] == '721'
         record['state'] = 'completed'
@@ -72,4 +76,4 @@ def test_interactive_submit_uses_current_step_and_skips_sbatch(tmp_path, monkeyp
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(subprocess, 'run', run)
-    assert execution.submit(root, 'g/e', [], cfg)['state'] == 'completed'
+    assert execution.submit(root, 'g/e', [], cfg, launch=launch)['state'] == 'completed'

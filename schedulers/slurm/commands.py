@@ -6,25 +6,48 @@ INTERACTIVE_BUNDLE_ENV = "THETA_SLURM_INTERACTIVE_BUNDLE"
 from src.app.api.sites import BUNDLE_REQUIREMENTS, rsync_shell, safe_path, ssh_arguments
 from src.app.api.workspace import WorkspacePaths
 
+# Launches share one remote project root. Each launch stages its own upload, and
+# activation plus submission run under this lock, so a second launch can never
+# replace the bundle a first launch is about to submit.
+LAUNCH_LOCK = '.thetaide/site-launch.lock'
+LAUNCH_SCRIPTS = '.thetaide/site-launch'
+
+
+def launch_script(experiment):
+    """Remote script (relative to the project root) that submits an experiment's latest staged upload."""
+    import hashlib
+    return f'{LAUNCH_SCRIPTS}/{hashlib.sha256(experiment.encode()).hexdigest()[:16]}.sh'
+
+
 def submission_command(config, experiment, site):
-    """The saved experiment owns its site/options; the shell is already at project root."""
-    python = Path(config['python'])
-    remote_root = Path(config['remote_root'])
-    if python.is_absolute() and python.is_relative_to(remote_root):
-        python = python.relative_to(remote_root)
-    return shlex.join([str(python), 'run_pipeline.py', experiment])
+    """Stable before the upload finishes, so the desktop can copy it; the shell is at the project root."""
+    return shlex.join(['bash', launch_script(experiment)])
 
 
-def _command_vector(settings, key, *, optional=False):
-    value = settings.get(key)
-    if optional and value is None:
-        return []
+def _locked(compute_command):
+    """Serialize activation and submission against other launches into the same root."""
+    return ['flock', LAUNCH_LOCK, 'bash', '-c', compute_command]
+
+
+def _write_launch_script(root, config, experiment, uploaded):
+    script = launch_script(experiment)
+    label = ' '.join(experiment.split())
+    body = ('#!/bin/bash\n'
+            f'# Theta launch of {label}: staged bundle {uploaded["bundle_sha256"]}.\n'
+            f'cd {shlex.quote(config["remote_root"])} || exit 1\n'
+            f'exec {shlex.join(_locked(uploaded["compute_command"]))}\n')
+    write = (f'cd {shlex.quote(config["remote_root"])} && mkdir -p {LAUNCH_SCRIPTS} && '
+             f'cat > {script}.tmp && mv {script}.tmp {script}')
+    subprocess.run([*ssh_arguments(root, config), config['host'], write], input=body, text=True, check=True)
+
+
+def _command_vector(value, field):
     if not isinstance(value, list) or not value or any(not isinstance(item, str) or not item for item in value):
-        raise ValueError(f'interactive_allocation.{key} must be a nonempty list of command arguments')
-    return [os.path.expanduser(value[0]), *value[1:]]
+        raise ValueError(f'{field} must be a nonempty list of command arguments')
+    return list(value)
 
 
-def _interactive_arguments(config, experiment, site, resources, extra_flags, digest):
+def _interactive_arguments(config, resources, extra_flags, uploaded):
     """Return a shell-quoted argument string for a local Slurm allocation helper."""
     options = {'nodes': 'nodes', 'ntasks': 'ntasks', 'cores': 'cpus-per-task',
                'memory': 'mem', 'time': 'time', 'partition': 'partition',
@@ -33,8 +56,9 @@ def _interactive_arguments(config, experiment, site, resources, extra_flags, dig
     root = config['remote_root']
     args += [f'--chdir={root}', *extra_flags]
     args += ['srun', '--nodes=1', '--ntasks=1', f'--cpus-per-task={resources["cores"]}', f'--chdir={root}',
-             'env', f'{INTERACTIVE_BUNDLE_ENV}={digest}']
-    return shlex.join(args) + ' ' + submission_command(config, experiment, site)
+             'env', f'{INTERACTIVE_BUNDLE_ENV}={uploaded["bundle_sha256"]}',
+             *_locked(uploaded['compute_command'])]
+    return shlex.join(args)
 
 
 def _launch_interactive(root, site, experiment, config, settings, push):
@@ -43,8 +67,12 @@ def _launch_interactive(root, site, experiment, config, settings, push):
 
     if not isinstance(settings, dict):
         raise ValueError('interactive_allocation must be a mapping')
-    launcher = _command_vector(settings, 'command')
-    prepare = _command_vector(settings, 'prepare', optional=True)
+    launcher = _command_vector(settings.get('command'), 'interactive_allocation.command')
+    launcher[0] = os.path.expanduser(launcher[0])
+    prepare = settings.get('prepare')
+    if prepare is not None:
+        prepare = _command_vector(prepare, 'interactive_allocation.prepare')
+        prepare[0] = os.path.expanduser(prepare[0])
     paths = WorkspacePaths(root)
     cfg = compose_experiment(experiment, workspace=paths).cfg
     resources = validate_allocation(cfg, paths=paths)
@@ -52,9 +80,8 @@ def _launch_interactive(root, site, experiment, config, settings, push):
         raise ValueError('Interactive allocation requires a scratch execution policy')
     if prepare:
         subprocess.run(prepare, cwd=root, check=True)
-    uploaded = push(root, site, experiment, live_output=True)
-    arguments = _interactive_arguments(config, experiment, site, resources,
-                                        cfg.site.get('extra_sbatch_flags') or (), uploaded['bundle_sha256'])
+    uploaded = push(root, site, experiment, live_output=True, defer_activation=True)
+    arguments = _interactive_arguments(config, resources, cfg.site.get('extra_sbatch_flags') or (), uploaded)
     print('Project upload complete. Requesting an interactive allocation and starting the compute step:', flush=True)
     print(arguments, flush=True)
     os.execvp(launcher[0], [*launcher, arguments])
@@ -68,15 +95,30 @@ def launch_in_terminal(root, site, experiment):
     root = Path(root).resolve()
     config = connection(root, site)
     print(f'Theta: preparing {experiment} for {site}', flush=True)
-    interactive = load_site(root, site).get('interactive_allocation')
+    profile = load_site(root, site)
+    interactive = profile.get('interactive_allocation')
     if interactive is not None:
         return _launch_interactive(root, site, experiment, config, interactive, push)
-    push(root, site, experiment, live_output=True)
-    print('\nProject upload complete. Opening the cluster SSH terminal.', flush=True)
-    print('Once connected, paste the copied command and press Enter to validate and submit.', flush=True)
-    print('Run command (also copied by the desktop):\n' + submission_command(config, experiment, site), flush=True)
+    shell = _command_vector(profile.get('submission_shell', ['bash', '-l']), 'submission_shell')
+    auto_submit = profile.get('auto_submit', False)
+    if not isinstance(auto_submit, bool):
+        raise ValueError('auto_submit must be true or false')
+    # Stage without activating: activation happens at submission, under the launch lock.
+    uploaded = push(root, site, experiment, live_output=True, defer_activation=True)
+    _write_launch_script(root, config, experiment, uploaded)
+    run = submission_command(config, experiment, site)
+    if auto_submit:
+        # The submission shell runs the launch script as its command and ends with it.
+        shell = [*shell, *shlex.split(run)]
+        print('\nProject upload staged. Submitting it through the cluster submission shell:', flush=True)
+        print(shlex.join(shell), flush=True)
+    else:
+        print('\nProject upload staged. Opening the cluster submission shell.', flush=True)
+        print('At the shell prompt, paste the copied command and press Enter. It activates this upload '
+              'and submits it; other launches wait for the lock instead of replacing the bundle.', flush=True)
+        print('Run command (also copied by the desktop):\n' + run, flush=True)
     command = [*ssh_arguments(root, config, True), '--', config['host'],
-               'cd ' + shlex.quote(config['remote_root']) + ' && exec bash -l']
+               'cd ' + shlex.quote(config['remote_root']) + ' && exec ' + shlex.join(shell)]
     os.execvp(command[0], command)
     return 0
 

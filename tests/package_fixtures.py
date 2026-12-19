@@ -39,8 +39,10 @@ def install_package(paths, package_id, output):
     from src.app.components.lifecycle import dependencies
     from src.app.components.models import HubComponent, ReleaseInfo
     from src.app.core.provider_catalog import get_catalog
-    from src.app.workspace import WorkspacePaths
+    from src.app.workspace import WorkspacePaths, create_identity, workspace_layout
     paths = paths if isinstance(paths, WorkspacePaths) else WorkspacePaths(paths)
+    if not (paths.root / workspace_layout("identity")).is_file():
+        create_identity(paths.root)
     if get_catalog(paths).package(package_id) is not None: return
     archive = build_package(package_id, output)
     with ZipFile(archive) as bundle: meta = json.loads(bundle.read('.theta_component.json'))

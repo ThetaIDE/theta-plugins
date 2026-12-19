@@ -22,6 +22,20 @@ from src.app.api.sites import (
 from src.app.api import sites as host
 
 TERMINAL = host.TERMINAL
+SUBMISSION_SCRIPT = 'job.sbatch'
+
+
+def validate_method_split(cfg):
+    if (cfg.get('site') or {}).get('interactive_allocation') is not None:
+        from src.app.api.errors import ConfigurationError
+        raise ConfigurationError('One job per method requires a batch submission site.')
+
+
+def scheduler_log_files(record):
+    if not record.get('job_id'):
+        return {}
+    prefix = f'theta_{record["execution_id"][:12]}_{record["job_id"]}'
+    return {stream: f'{prefix}.{stream}' for stream in ('out', 'err')}
 
 def worker_threads(config, environment):
     """Allocation size is a ceiling, not the thread count of each serial worker."""
@@ -84,7 +98,7 @@ def validate_allocation(cfg, *, paths=None):
     return resources
 
 
-def submit(root, experiment, overrides, cfg):
+def submit(root, experiment, overrides, cfg, *, launch):
     from .commands import INTERACTIVE_BUNDLE_ENV
 
     interactive = (cfg.get('site') or {}).get('interactive_allocation')
@@ -96,11 +110,12 @@ def submit(root, experiment, overrides, cfg):
         if not (job_id.isdigit() and step_id.isdigit() and re.fullmatch(r'[a-f0-9]{64}', bundle_id)):
             raise ValueError('Start this site with site launch to run in its interactive Slurm compute step')
         allocation = job_id, bundle_id
-    # The same lock protects source references, continuation ownership, and GC.
-    with transfer_lock(root):
-        record = _submit(root, experiment, overrides, cfg, allocation=allocation)
+    # The same lock protects source references, continuation ownership, and GC. A
+    # desktop sync may hold it briefly while it indexes results; submission waits.
+    with transfer_lock(root, waiting=lambda: print('Waiting for a site sync to finish...', flush=True)):
+        record = _submit(root, experiment, overrides, cfg, launch=launch, allocation=allocation)
     if allocation:
-        script = host.receipt_path(root, record['execution_id']).with_name('job.sbatch')
+        script = host.receipt_path(root, record['execution_id']).with_name(SUBMISSION_SCRIPT)
         result = subprocess.run(['/bin/bash', str(script)], cwd=root)
         if result.returncode:
             raise SystemExit(result.returncode if result.returncode > 0 else 128 - result.returncode)
@@ -108,7 +123,7 @@ def submit(root, experiment, overrides, cfg):
     return record
 
 
-def _submit(root, experiment, overrides, cfg, *, allocation=None):
+def _submit(root, experiment, overrides, cfg, *, launch, allocation=None):
     """Prepare one execution inside an existing allocation or submit it to Slurm."""
     from omegaconf import OmegaConf
     from .headers import generate_sbatch_header
@@ -166,7 +181,8 @@ def _submit(root, experiment, overrides, cfg, *, allocation=None):
                     link.symlink_to(target, target_is_directory=True)
         from .commands import verify_environment
         verify_environment(source)
-        result_id = saved_run_id(str(cfg.experiment_id), f'__{execution_id}')
+        # Every job of one launch writes into the launch's result folder (the host's launch contract).
+        result_id = saved_run_id(str(cfg.experiment_id), launch['id'])
         command_overrides = [arg for arg in overrides if not arg.lstrip('+').startswith(('experiment_id=', 'group='))]
         command_overrides += [f'++experiment_id={json.dumps(result_id)}', f'++group={json.dumps(str(cfg.group))}']
         from src.app.api.tuning import prepare_plan, launch_bindings, apply_overrides
@@ -175,13 +191,13 @@ def _submit(root, experiment, overrides, cfg, *, allocation=None):
             launch_bindings(cfg, tuner_plan, snapshot, paths=paths))
         record = {'schema_version': 1, 'scheduler_component': 'slurm', 'project_id': source['project_id'], 'execution_id': execution_id,
                   'attempt_id': uuid.uuid4().hex, 'site': site_name(cfg), 'experiment': experiment,
-                  'group': str(cfg.group), 'result_experiment_id': result_id,
+                  'group': str(cfg.group), 'result_experiment_id': result_id, 'launch': dict(launch),
                   'created_at': datetime.now(timezone.utc).isoformat(), 'state': 'prepared',
                   'job_id': None, 'bundle_sha256': source['bundle_sha256'],
                   'overrides': command_overrides, 'resources': resources,
                   'config': OmegaConf.to_container(cfg, resolve=False), 'artifacts_finalized': False,
                   'execution_policy': policy, 'control_root': str(root), 'bundle_archive_sha256': source.get('archive_sha256'),
-                  'publication_state': 'pending' if policy else None,
+                  'publication_state': 'pending' if policy else None, 'submission_files': [SUBMISSION_SCRIPT],
                   'tuner_execution': tuner_plan.record() if tuner_plan else None}
         request = cfg.get('study_continuation')
         if request:
@@ -223,7 +239,7 @@ def _submit(root, experiment, overrides, cfg, *, allocation=None):
         script += 'set -u\n'
         # Slurm signals the batch PID; the supervisor must own that PID to finalize.
         script += 'exec ' + shlex.join(host.site_cli_command(python, '_run', '--root', str(root), execution_id)) + '\n'
-        (directory / 'job.sbatch').write_text(script)
+        (directory / SUBMISSION_SCRIPT).write_text(script)
         if allocation:
             record.update(state='pending', job_id=allocation[0])
             write_json(path, record)
@@ -234,7 +250,7 @@ def _submit(root, experiment, overrides, cfg, *, allocation=None):
         write_json(path, record)
         try:
             result = subprocess.run(['sbatch', '--parsable', '--comment=theta:' + source['project_id'] + ':' + execution_id,
-                                     str(directory / 'job.sbatch')], cwd=root, env=submit_env, capture_output=True, text=True, timeout=60)
+                                     str(directory / SUBMISSION_SCRIPT)], cwd=root, env=submit_env, capture_output=True, text=True, timeout=60)
             if result.returncode:
                 record.update(state='submission_failed', error=result.stderr.strip())
             else:
@@ -356,10 +372,11 @@ def run(root, execution_id):
         if record.get('continuation'):
             from src.app.api.sites import restore_continuation as restore
             restore(runtime, record)
+        record.setdefault('submission_files', [SUBMISSION_SCRIPT])
         publisher = Publisher(runtime, policy['work_root'], record, policy)
         controls = WorkspacePaths(runtime).results / 'sites' / execution_id
         controls.mkdir(parents=True, exist_ok=True)
-        for name in ('config.json', 'job.sbatch'):
+        for name in ('config.json', SUBMISSION_SCRIPT):
             shutil.copyfile(path.parent / name, controls / name)
         runtime_log = controls / 'pipeline.log'
     else:
@@ -574,7 +591,7 @@ def refresh_many(root, records, *, minimum_seconds=10):
 
 
 class Scheduler:
-    api_version = 2
+    api_version = 3
 
     @staticmethod
     def launch_in_terminal(root, site, experiment):
@@ -584,13 +601,17 @@ class Scheduler:
     @staticmethod
     def remote_requirements(site_config):
         """Commands the generic site check verifies on the login node."""
-        return [('sbatch', None), ('squeue', None), ('sacct', 'sacct unavailable: accounting will be unknown')]
+        commands = ['bash', 'flock', 'squeue', 'sacct', 'scancel']
+        commands.append('srun' if site_config.get('interactive_allocation') is not None else 'sbatch')
+        return [(command, None) for command in commands]
 
     @staticmethod
     def submission_command(config, experiment, site):
         from .commands import submission_command
         return submission_command(config, experiment, site)
     validate_allocation = staticmethod(validate_allocation)
+    validate_method_split = staticmethod(validate_method_split)
+    scheduler_log_files = staticmethod(scheduler_log_files)
     submit = staticmethod(submit)
     run = staticmethod(run)
     refresh_status = staticmethod(refresh_status)
