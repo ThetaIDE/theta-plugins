@@ -1,3 +1,27 @@
+# 3.0.1
+
+Partition names are passed verbatim. Set CPU, memory, and GPU requests in each site
+profile; use separate profiles for partitions with different defaults. Profiles
+that used an implicit `compute_resources` override should move those settings into
+the CPU profile's `resources` mapping.
+
+The scheduler declares its incremental submission artifacts and owns interactive
+allocation validation and log filenames. A site check verifies the commands
+needed for submission, status, accounting, and cancellation.
+
+Concurrent launches into one remote project no longer replace each other's bundle. A
+submission-shell launch stages its upload without activating it and writes
+`.thetaide/site-launch/<experiment digest>.sh` on the cluster. The copied run command,
+`bash .thetaide/site-launch/….sh`, activates that upload and submits it while holding
+`.thetaide/site-launch.lock` with `flock`. Interactive allocations take the same lock.
+A second launch of the same experiment replaces that experiment's script, so the newest
+upload is submitted.
+
+A site profile can set `auto_submit: true` to stop waiting for the pasted command. Run
+appends the launch script to `submission_shell`, so the shell runs it and ends when the
+submission finishes. On a cluster where `salloc` runs its command on the login node, end
+`submission_shell` with an `srun` step to run the submission on the compute node.
+
 # 3.0.0
 
 Ships no site profiles. The ARC template is gone; author each cluster as a site package in
