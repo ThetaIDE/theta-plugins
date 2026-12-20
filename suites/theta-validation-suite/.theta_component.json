@@ -2,7 +2,10 @@
   "id": "theta-validation-suite",
   "name": "Theta Validation Suite",
   "kind": "suite",
-  "version": "1.3.0",
+  "version": "1.4.0",
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
   "description": "Online-RL experiment and component conformance recipes for ThetaIDE Basics.",
   "author": {
     "name": "Theta-IDE Team"

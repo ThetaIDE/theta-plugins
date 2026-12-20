@@ -1,7 +1,6 @@
 # @package _global_
 defaults:
   - override /env: gym_classic_control/cartpole
-  - override /agent: sb3/ppo
 
 paradigm: online_rl
 total_timesteps: 64
