@@ -1,0 +1,103 @@
+{
+  "id": "wandb",
+  "name": "Weights & Biases",
+  "kind": "package",
+  "version": "0.1.0",
+  "description": "Send every run's records to Weights & Biases, and browse, open and sync those runs from a panel.",
+  "author": "NeSyRL Team",
+  "repository": "https://github.com/CameronEgb/theta-plugins",
+  "license": "MIT",
+  "tags": [
+    "telemetry",
+    "wandb",
+    "experiment-tracking",
+    "monitor"
+  ],
+  "storage_version": 3,
+  "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
+  "dependencies": {
+    "pip": [
+      "wandb>=0.17"
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "wandb",
+      "kind": "telemetry_sink",
+      "entry_point": "sink.py:create_sink",
+      "label": "Log to Weights & Biases",
+      "description": "One W&B run per Theta run: config, metrics at their step, system samples, the summary and the exit status.",
+      "parameter_schema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "W&B project; the run's group when empty."
+          },
+          "entity": {
+            "type": "string",
+            "description": "W&B team or user; your default entity when empty."
+          },
+          "group": {
+            "type": "string",
+            "description": "W&B group; the experiment ID when empty."
+          },
+          "name": {
+            "type": "string",
+            "description": "Run name; method-version (method-trial_N-version in a sweep) when empty."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "job_type": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline",
+              "disabled"
+            ],
+            "default": "online",
+            "description": "offline writes the run locally; Sync in the W&B panel uploads it."
+          },
+          "log_system": {
+            "type": "boolean",
+            "default": true,
+            "description": "Log resource samples under system/."
+          },
+          "log_checkpoints": {
+            "type": "boolean",
+            "default": false,
+            "description": "Upload checkpoints as W&B model artifacts."
+          }
+        }
+      }
+    },
+    {
+      "id": "wandb",
+      "kind": "plugin",
+      "entry_point": "panel.py:WandbPlugin"
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "sink.py",
+      "runs.py",
+      "panel.py"
+    ],
+    "resources": [
+      "wandb.svg"
+    ],
+    "configs": {}
+  },
+  "config_paths": []
+}
