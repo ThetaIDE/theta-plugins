@@ -1,3 +1,21 @@
+# 3.2.0
+
+- Concurrent seed workers and trials in one allocation. On CPU (`trainer.accelerator: cpu`), a fresh
+  scratch batch job may set `variability.parallel_runs` up to its enabled method and seed pairs and
+  run concurrent tuner trials. Set `site.threads_per_worker` explicitly; `threads_per_worker ×
+  parallel_runs` must fit in `resources.cores`. The allocation sizes a private admission pool to
+  `cores ÷ threads_per_worker`, as local parallel trials share a workstation. CUDA allows two seed
+  workers on one GPU with `site.allow_cuda_seed_workers: true`; `site.cuda_mps: true` shares the GPU
+  through a job-private MPS daemon.
+- `site.max_running_jobs: N`: at most N Theta experiment jobs run or wait for a node at once. A job
+  submitted past the limit is held and released, oldest first, as earlier experiment jobs finish.
+  Only jobs Theta submits count.
+- Launching without a terminal (from a script or agent) requires `auto_submit: true`, connects
+  without a remote pseudo-terminal and drops `--pty`. An `sbatch` submission shell runs the launch
+  script as a short batch job, so no login-node process owns an allocation; it requires
+  `auto_submit: true`. The submission shell runs detached, with its output in
+  `.thetaide/site-launch/submit-*.log`, which the client follows.
+
 # 3.1.0
 
 - The scheduler declares the experiment-level settings it reads: `resources` (the allocation an

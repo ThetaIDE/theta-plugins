@@ -107,7 +107,26 @@ def launch_in_terminal(root, site, experiment):
     uploaded = push(root, site, experiment, live_output=True, defer_activation=True)
     _write_launch_script(root, config, experiment, uploaded)
     run = submission_command(config, experiment, site)
-    if auto_submit:
+    # Without a local terminal (an agent or script), a remote pseudo-terminal has nothing to drive it:
+    # srun --pty ends its step as soon as it reads end of input, before sbatch runs.
+    attached = sys.stdin.isatty()
+    if not attached and not auto_submit:
+        raise ValueError('A launch without a terminal requires auto_submit: true')
+    # An sbatch submission shell runs the launch script as its own short batch job, so
+    # no login-node process owns an allocation. A cluster that kills long login-node
+    # processes would otherwise leave the allocation held until its time limit.
+    batch = any(Path(argument).name == 'sbatch' for argument in shell)
+    if batch and not auto_submit:
+        raise ValueError('An sbatch submission_shell requires auto_submit: true')
+    if not attached or batch:
+        shell = [argument for argument in shell if argument != '--pty']
+    if batch:
+        # The job appends to the submission log the client follows.
+        script = shlex.quote(launch_script(experiment))
+        print('\nProject upload staged. Submitting it as a batch job:', flush=True)
+        print(shlex.join(shell) + ' ' + script, flush=True)
+        shell_text = shlex.join(shell) + ' --open-mode=append --output="$log" ' + script
+    elif auto_submit:
         # The submission shell runs the launch script as its command and ends with it.
         shell = [*shell, *shlex.split(run)]
         print('\nProject upload staged. Submitting it through the cluster submission shell:', flush=True)
@@ -117,8 +136,21 @@ def launch_in_terminal(root, site, experiment):
         print('At the shell prompt, paste the copied command and press Enter. It activates this upload '
               'and submits it; other launches wait for the lock instead of replacing the bundle.', flush=True)
         print('Run command (also copied by the desktop):\n' + run, flush=True)
-    command = [*ssh_arguments(root, config, True), '--', config['host'],
-               'cd ' + shlex.quote(config['remote_root']) + ' && exec ' + shlex.join(shell)]
+    if not batch:
+        shell_text = shlex.join(shell)
+    if attached and not batch:
+        remote = 'exec ' + shell_text
+    else:
+        # Detach the submission shell from this connection. If the client goes away,
+        # only the log follower dies; the shell still finishes under its timeout
+        # wrapper instead of dying on a closed pipe while it holds an allocation.
+        remote = (f'mkdir -p {LAUNCH_SCRIPTS} && log=$(mktemp {LAUNCH_SCRIPTS}/submit-XXXXXX.log) && '
+                  f'{{ setsid {shell_text} >> "$log" 2>&1 < /dev/null & }} && pid=$! && '
+                  'echo "Submission log: $log" && tail -n +1 --pid="$pid" -f "$log"; wait "$pid"')
+    # Composition prints nothing for minutes; keepalives stop an idle-timeout from dropping the follower.
+    keepalive = [] if attached and not batch else ['-oServerAliveInterval=15', '-oServerAliveCountMax=8']
+    command = [*ssh_arguments(root, config, attached), *keepalive, '--', config['host'],
+               'cd ' + shlex.quote(config['remote_root']) + ' && ' + remote]
     os.execvp(command[0], command)
     return 0
 

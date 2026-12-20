@@ -48,6 +48,30 @@ def worker_threads(config, environment):
     return max(1, min(requested, allocated))
 
 
+def start_cuda_mps(runtime, log_dir, environment):
+    """Start a job-private MPS daemon so seed workers share the GPU without time-slicing.
+
+    Workers inherit the pipe directory through ``environment``. The pipe lives in short
+    job-local scratch (a Unix socket path limit applies); logs go with the published results.
+    """
+    control = shutil.which('nvidia-cuda-mps-control')
+    if not control:
+        raise ValueError('site.cuda_mps requires nvidia-cuda-mps-control on the GPU node')
+    pipe = Path(runtime) / '.mps'
+    pipe.mkdir(parents=True, exist_ok=True)
+    Path(log_dir).mkdir(parents=True, exist_ok=True)
+    environment.update(CUDA_MPS_PIPE_DIRECTORY=str(pipe), CUDA_MPS_LOG_DIRECTORY=str(log_dir))
+    subprocess.run([control, '-d'], env=environment, check=True, timeout=60)
+    return control
+
+
+def stop_cuda_mps(control, environment):
+    try:
+        subprocess.run([control], input='quit\n', env=environment, text=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'[Theta] Could not stop the CUDA MPS daemon: {exc}', file=sys.stderr, flush=True)
+
+
 def accounting_details(fields):
     names = ('scheduler_state_raw', 'scheduler_exit_code', 'scheduler_reason',
              'scheduler_elapsed', 'scheduler_time_limit', 'scheduler_start', 'scheduler_end')
@@ -58,7 +82,13 @@ def validate_allocation(cfg, *, paths=None):
     from src.app.api.errors import ConfigurationError
     site = cfg.get('site') or {}
     from .resources import normalize
+    from . import capacity
     resources = normalize(cfg)
+    capacity.limit(site)
+    for key in ('cores', 'nodes'):
+        value = resources.get(key)
+        if value is not None and (type(value) is not int or value < 1):
+            raise ConfigurationError(f'resources.{key} must be positive')
     trainer = cfg.get('trainer') or {}
     if int(resources.get('nodes') or 1) != 1 or int(trainer.get('num_nodes') or 1) != 1:
         raise ConfigurationError('SLURM experiment allocations currently support one node')
@@ -82,19 +112,52 @@ def validate_allocation(cfg, *, paths=None):
     check_secrets(raw_config)
     from src.app.api.tuning import prepare_plan
     plan = prepare_plan(cfg, '0' * 32, paths=paths)
-    if plan is not None and plan.concurrency != 1:
-        raise ConfigurationError('Slurm supports tuner concurrency=1 only; allocation-scoped parallel trials are not qualified. Local parallel trials remain supported.')
-    if (cfg.get('variability') or {}).get('parallel_runs', 1) != 1:
-        raise ConfigurationError('Slurm supports variability.parallel_runs=1 only')
+    parallel_trials = plan is not None and plan.concurrency != 1
+    if parallel_trials and trainer.get('accelerator') != 'cpu':
+        raise ConfigurationError('Concurrent trials in one allocation require trainer.accelerator: cpu')
+    variability = cfg.get('variability') or {}
+    seed_workers = variability.get('parallel_runs', 1)
+    if type(seed_workers) is not int or seed_workers < 1:
+        raise ConfigurationError('variability.parallel_runs must be a positive integer')
+    if parallel_trials:
+        if (not site.get('execution') or site.get('interactive_allocation') is not None
+                or cfg.get('study_continuation')):
+            raise ConfigurationError('Concurrent trials require a fresh scratch batch job')
+        thread_budget = site.get('threads_per_worker')
+        if type(thread_budget) is not int or not 1 <= thread_budget <= (resources.get('cores') or 1):
+            raise ConfigurationError('Concurrent trials require an explicit threads_per_worker within the allocation')
+    if seed_workers > 1:
+        cuda = trainer.get('accelerator') in ('cuda', 'gpu')
+        if trainer.get('accelerator') != 'cpu' and not cuda:
+            raise ConfigurationError('Concurrent seed workers require trainer.accelerator: cpu or cuda')
+        if cuda and (seed_workers != 2 or resources['gpus'] != 1 or site.get('allow_cuda_seed_workers') is not True):
+            raise ConfigurationError('Concurrent CUDA seed workers require two workers, one GPU, and site.allow_cuda_seed_workers: true')
+        if (not site.get('execution') or site.get('interactive_allocation') is not None
+                or cfg.get('study_continuation')):
+            raise ConfigurationError('Concurrent seed workers require a fresh scratch batch job')
+        seeds = len(variability.get('training_seeds') or []) or variability.get('training_runs', 1)
+        if seeds < seed_workers:
+            if cuda or plan is not None or cfg.get('objective') or cfg.get('one_job_per_method'):
+                raise ConfigurationError('variability.parallel_runs exceeds the number of training seeds')
+            from src.app.api.config import parse_methods_dict
+            methods = parse_methods_dict(cfg, paths=paths)
+            if seed_workers > seeds * len(methods):
+                raise ConfigurationError('variability.parallel_runs exceeds the number of enabled method and seed pairs')
+        thread_budget = site.get('threads_per_worker')
+        cores = resources.get('cores') or 1
+        if type(thread_budget) is not int or not 1 <= thread_budget <= cores // seed_workers:
+            raise ConfigurationError('Allocate threads_per_worker × parallel_runs CPUs and set threads_per_worker explicitly')
+    cuda_mps = site.get('cuda_mps', False)
+    if not isinstance(cuda_mps, bool):
+        raise ConfigurationError('site.cuda_mps must be true or false')
+    if cuda_mps and (seed_workers != 2 or trainer.get('accelerator') not in ('cuda', 'gpu')):
+        raise ConfigurationError('site.cuda_mps shares the GPU between two CUDA seed workers; set variability.parallel_runs: 2')
     if cfg.get('workflow'):
         raise ConfigurationError('SLURM workflow execution is not supported yet; submit individual experiments')
     if cfg.get('dash') or cfg.get('dash_only'):
         raise ConfigurationError('Remote dashboards are not supported; use Sync Metrics to inspect the study')
     if cfg.get('recover'):
         raise ConfigurationError('Remote recovery requires an explicit prior execution and is not supported yet; original checkpoints are retained')
-    for key in ('cores', 'nodes'):
-        if resources.get(key) is not None and (isinstance(resources[key], bool) or not isinstance(resources[key], int) or resources[key] < 1):
-            raise ConfigurationError(f'resources.{key} must be positive')
     return resources
 
 
@@ -248,9 +311,20 @@ def _submit(root, experiment, overrides, cfg, *, launch, allocation=None):
             return record
         record['state'] = 'submitting'
         write_json(path, record)
+        from . import capacity
+        cap = capacity.limit(site)
         try:
-            result = subprocess.run(['sbatch', '--parsable', '--comment=theta:' + source['project_id'] + ':' + execution_id,
-                                     str(directory / SUBMISSION_SCRIPT)], cwd=root, env=submit_env, capture_output=True, text=True, timeout=60)
+            command = ['sbatch', '--parsable', '--comment=theta:' + source['project_id'] + ':' + execution_id,
+                       str(directory / SUBMISSION_SCRIPT)]
+            if cap is None:
+                result = subprocess.run(command, cwd=root, env=submit_env, capture_output=True, text=True, timeout=60)
+            else:
+                # Past site.max_running_jobs the job waits on hold until a finishing job releases it.
+                with capacity.lock(root):
+                    if capacity.fill(cap) <= 0:
+                        command.insert(2, '--hold')
+                        record['held_at_submission'] = True
+                    result = subprocess.run(command, cwd=root, env=submit_env, capture_output=True, text=True, timeout=60)
             if result.returncode:
                 record.update(state='submission_failed', error=result.stderr.strip())
             else:
@@ -259,6 +333,10 @@ def _submit(root, experiment, overrides, cfg, *, launch, allocation=None):
                 record.update(state='pending', job_id=match[1], cluster=match[2])
         except FileNotFoundError:
             record.update(state='submission_failed', error='sbatch is unavailable; submit from a cluster login node')
+        except subprocess.CalledProcessError as exc:
+            # Raised only before sbatch runs: the queue could not be read or held jobs released.
+            record.update(state='submission_failed', error='Could not apply site.max_running_jobs: '
+                          + (exc.stderr or str(exc)).strip())
         except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
             record.update(state='submission_unknown', error=str(exc))
         # The batch worker can start before sbatch returns. Do not overwrite its state.
@@ -333,12 +411,18 @@ def run(root, execution_id):
                       job_id=os.environ.get('SLURM_JOB_ID', record.get('job_id')))
         write_json(path, record)
     environment = os.environ.copy()
+    worker_config = record['config']
+    seed_workers = (worker_config.get('variability') or {}).get('parallel_runs', 1)
+    threads = worker_threads(worker_config, environment)
+    allocated_cores = int(environment.get('SLURM_CPUS_PER_TASK') or record['resources']['cores'])
+    # Preserve a safe serial fallback if the runtime allocation is smaller than the receipt.
+    seed_workers = min(seed_workers, max(1, allocated_cores // threads))
     environment.update(THETA_IN_ALLOCATION='1', THETA_WORKSPACE=str(snapshot),
                        THETA_DATA_DIR=str(snapshot / '.thetaide'),
                        PYTHONPATH=str(snapshot) + os.pathsep + environment.get('PYTHONPATH', ''),
                        THETA_EXECUTION_ID=execution_id, THETA_OUTPUT_ROOT=str(runtime),
                        THETA_PYTHON_EXECUTABLE=sys.executable,
-                       THETA_MANAGED_THREADS=str(worker_threads(record['config'], environment)),
+                       THETA_MANAGED_THREADS=str(threads), THETA_ALLOCATION_SEED_WORKERS=str(seed_workers),
                        THETA_MANAGED_SERIAL='1')
     for key in ('THETA_RESOURCE_POOL', 'THETA_RESOURCE_QUEUE_PARENT', 'THETAIDE_SETTINGS_FILE', 'THETA_PROVIDER_SNAPSHOT'):
         environment.pop(key, None)
@@ -348,6 +432,19 @@ def run(root, execution_id):
     from src.app.api.workspace import WorkspacePaths
     provider_paths = WorkspacePaths(snapshot)
     tuner_plan = record_plan(record, paths=provider_paths)
+    if (worker_config.get('trainer') or {}).get('accelerator') == 'cpu' and (
+            seed_workers > 1 or (tuner_plan and tuner_plan.concurrency > 1)):
+        # CPU trials and seeds share one allocation-private admission pool, sized
+        # to the allocation, exactly as local parallel trials share the workstation.
+        slots = max(1, allocated_cores // threads)
+        settings = runtime / '.thetaide/allocation-settings.toml'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('[training]\ncpu_percent = 100\nmemory_percent = 90\n'
+                            f'threads_per_job = {threads}\nmax_parallel = {slots}\nfixed_worker_cpu = true\n',
+                            encoding='utf-8')
+        seed_workers = slots
+        environment.update(THETA_RESOURCE_POOL=str(runtime / '.thetaide/allocation-pool.sqlite'),
+                           THETAIDE_SETTINGS_FILE=str(settings), THETA_ALLOCATION_SEED_WORKERS=str(slots))
     worker_config = record_config(record)
     bindings = launch_bindings(worker_config, tuner_plan, runtime,
         continuation=record.get('continuation'), paths=provider_paths)
@@ -382,6 +479,7 @@ def run(root, execution_id):
     else:
         runtime_log = path.parent / 'pipeline.log'
     process = None
+    mps_control = None
     interrupted = []
     stop_started = []
     def stop(signum, _frame):
@@ -400,8 +498,14 @@ def run(root, execution_id):
         import traceback
         error_log = runtime_log.with_suffix('.err')
         with runtime_log.open('w', encoding='utf-8', errors='replace') as output, error_log.open('w', encoding='utf-8', errors='replace') as errors:
-            output.write(f"[Theta] Allocation {record.get('job_id')}: worker_threads={environment['THETA_MANAGED_THREADS']}, requested_time={record.get('resources', {}).get('time') or 'partition default'}, deadline={datetime.fromtimestamp(deadline, timezone.utc).isoformat() if deadline else 'unknown'}.\n")
+            output.write(f"[Theta] Allocation {record.get('job_id')}: seed_workers={seed_workers}, "
+                         f"worker_threads={threads}, requested_time={record.get('resources', {}).get('time') or 'partition default'}, "
+                         f"deadline={datetime.fromtimestamp(deadline, timezone.utc).isoformat() if deadline else 'unknown'}.\n")
             output.flush()
+            if (worker_config.get('site') or {}).get('cuda_mps'):
+                mps_control = start_cuda_mps(runtime, runtime_log.parent / 'cuda-mps', environment)
+                output.write(f"[Theta] CUDA MPS control daemon started; logs in {runtime_log.parent.name}/cuda-mps.\n")
+                output.flush()
             process = subprocess.Popen([sys.executable, '-u', str(snapshot / 'run_pipeline.py'), record['experiment'],
                                         *overrides], cwd=runtime, env=environment,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -443,6 +547,8 @@ def run(root, execution_id):
             finally:
                 capture.finish()
     finally:
+        if mps_control:
+            stop_cuda_mps(mps_control, environment)
         if interrupted or code != 0:
             try:
                 host.close_unfinished_runs(runtime, record, 'cancelled' if interrupted else 'failed', paths=provider_paths)
@@ -479,6 +585,15 @@ def run(root, execution_id):
             write_json(path, record)
     if publisher and record.get('publication_state') == 'sealed':
         shutil.rmtree(runtime)  # allocation-owned temporary tree only, after durable sealing
+    from . import capacity
+    cap = capacity.limit((record.get('config') or {}).get('site'))
+    if cap is not None:
+        # This job is about to free its node: start the held jobs that now fit.
+        try:
+            with capacity.lock(root):
+                capacity.fill(cap, finishing=int(os.environ['SLURM_JOB_ID']))
+        except Exception as exc:
+            print(f'[Theta] Could not release held jobs (site.max_running_jobs): {exc}', file=sys.stderr, flush=True)
     return (code if code >= 0 else 128 - code) or (1 if record.get('publication_state') == 'incomplete' else 0)
 
 
@@ -601,7 +716,7 @@ class Scheduler:
     @staticmethod
     def remote_requirements(site_config):
         """Commands the generic site check verifies on the login node."""
-        commands = ['bash', 'flock', 'squeue', 'sacct', 'scancel']
+        commands = ['bash', 'flock', 'squeue', 'sacct', 'scancel', 'scontrol']
         commands.append('srun' if site_config.get('interactive_allocation') is not None else 'sbatch')
         return [(command, None) for command in commands]
 
