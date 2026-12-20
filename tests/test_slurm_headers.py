@@ -33,7 +33,7 @@ def compose_site(site, configs):
 
 def test_partition_override_retains_site_resources():
     cfg = OmegaConf.create({
-        "partition": "cpu",
+        "resources": {"partition": "cpu"},
         "site": {"resources": {"partition": "gpu", "cores": 16, "memory": "32G", "gpus": 1}},
     })
     header = generate_sbatch_header("test_job", "logs", cfg)

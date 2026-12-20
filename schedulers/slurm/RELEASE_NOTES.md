@@ -1,3 +1,12 @@
+# 3.1.0
+
+- The scheduler declares the experiment-level settings it reads: `resources` (the allocation an
+  experiment asks for, over its site profile's) and `consolidate`. Theta's core no longer defines
+  them, so the config verifier accepts them in experiments that run on a Slurm site. Requires a
+  Theta host with SDK 3.9 or later.
+- A top-level `partition` is no longer read. Set `resources.partition` instead.
+- On the command line these settings need `++`, as in `++consolidate=true`.
+
 # 3.0.1
 
 Partition names are passed verbatim. Set CPU, memory, and GPU requests in each site

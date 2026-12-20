@@ -1,3 +1,9 @@
+# 3.1.0
+
+- Declares `parallel_eval` as an experiment-level setting of its algorithms. Theta's core no longer
+  defines it, so the config verifier accepts it only in experiments that select an SB3 algorithm.
+  Requires a Theta host with SDK 3.7 or later.
+
 # 3.0.1
 
 - Declares the SB3 options experiments already pass: PPO `vf_coef`, `max_grad_norm`, `target_kl`, `normalize_advantage`,

@@ -2,7 +2,7 @@
   "id": "sb3-suite",
   "name": "Stable-Baselines3 Suite",
   "kind": "method",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Standard reinforcement learning algorithms (PPO, DQN, A2C, SAC) powered by Stable-Baselines3.",
   "author": "DLR-RM & SB3 Contributors",
   "tags": [
@@ -15,7 +15,7 @@
   "storage_version": 3,
   "api_version": 1,
   "compatibility": {
-    "sdk": ">=3.6,<4"
+    "sdk": ">=3.7,<4"
   },
   "dependencies": {
     "pip": [
@@ -84,7 +84,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/dqn",
@@ -144,7 +153,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/ppo",
@@ -209,7 +227,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/sac",
@@ -264,7 +291,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     }
   ],
   "payload": {

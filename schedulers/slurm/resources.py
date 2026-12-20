@@ -13,7 +13,6 @@ def normalize(cfg, *, consolidated=False):
     base = {k: v for k, v in (site.get('resources') or {}).items() if v is not None}
     experiment = {k: v for k, v in (cfg.get('resources') or {}).items() if v is not None}
     result = {**base, **experiment}
-    if cfg.get('partition') is not None: result['partition'] = cfg['partition']
     large = consolidated or cfg.get('consolidate', site.get('consolidate', False))
     for key, value in {'nodes': 1, 'ntasks': 1, 'cores': 16 if large else 4,
                        'memory': '32G' if large else '8G', 'gpus': 0}.items():
