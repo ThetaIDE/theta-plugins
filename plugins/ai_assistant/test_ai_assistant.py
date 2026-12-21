@@ -1412,6 +1412,14 @@ def test_hub_install_mounts_in_the_ide_and_its_tools_read_the_real_window(monkey
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    try:  # since workspace layout 3 a workspace has an identity, and installed packages live in the app's store
+        from src.app.workspace import create_identity
+    except ImportError:
+        create_identity = None
+    store = tmp_path / "store"
+    if create_identity is not None:
+        create_identity(workspace)
+        monkeypatch.setenv("THETA_STORE", str(store))
     archive = build_archive(tmp_path)
     installed = subprocess.run(
         [
@@ -1429,7 +1437,8 @@ def test_hub_install_mounts_in_the_ide_and_its_tools_read_the_real_window(monkey
         timeout=300,
     )
     assert installed.returncode == 0, installed.stdout + installed.stderr
-    root = workspace / "src" / "plugins" / "app" / "installed" / "ai_assistant"
+    base = store / "app" if create_identity is not None else workspace / "src" / "plugins" / "app"
+    root = base / "installed" / "ai_assistant"
     assert (root / "__init__.py").is_file() and (root / "README.md").is_file()
     assert not (root / "test_ai_assistant.py").exists()
 
@@ -1642,7 +1651,7 @@ def workspace_bridge(tmp_path, monkeypatch):
         config_tree=SimpleNamespace(populate=lambda ensure_expanded=None: refreshed.append(ensure_expanded))
     )
     bridge = WindowBridge(window, tmp_path)
-    monkeypatch.setattr(bridge, "_config_root", lambda: config)
+    monkeypatch.setattr(bridge, "_config_trees", lambda: (("", config),))
     bridge.refreshed = refreshed
     return bridge
 
@@ -2085,8 +2094,8 @@ def test_usage_adds_up_across_steps():
 
 
 def test_overview_lists_configs_compactly(workspace_bridge):
-    (workspace_bridge._config_root() / "experiment" / "demo").mkdir()
-    (workspace_bridge._config_root() / "experiment" / "demo" / "run.yaml").write_text("seed: 1\n")
+    (workspace_bridge._experiments_folder() / "demo").mkdir(parents=True)
+    (workspace_bridge._experiments_folder() / "demo" / "run.yaml").write_text("seed: 1\n")
     assert workspace_bridge.overview() == "experiment: demo/run\nmodel: basics/dnn"
     assert workspace_bridge.overview(limit=10).endswith("(call list_configs for the rest)")
 
@@ -3819,9 +3828,9 @@ def _launch_window(tmp_path, **extra):
         window.current_experiment = "g/cartpole"
         window.compose_valid = True
 
-    window.on_config_file_opened = opened
+    window.on_config_file_selected = opened
     bridge = WindowBridge(window, tmp_path)
-    bridge._config_root = lambda: config
+    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
     return bridge, window, queued
 
 
@@ -3962,7 +3971,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
     window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
     bridge = bridge_module.WindowBridge(window, tmp_path)
-    bridge._config_root = lambda: config
+    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
     run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
 
     def accepted(*, start, extra_overrides, label, strict, done=None):
@@ -3997,3 +4006,35 @@ def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_pa
     assert [p.parent.name for p in result_files(tmp_path / "ppo", "metrics.csv")] == ["version_0", "seed_1"]
     assert MetricSource(tmp_path, []).load() == {"dqn:eval/reward": ([0, 1], [0.0, 3.0]),
                                                  "ppo:eval/reward": ([0, 1], [0.0, 2.0])}
+
+
+def test_configs_follow_workspace_layout_3(tmp_path):
+    """Experiments live in experiments/, every other group in shared/profiles/; selectors are unchanged."""
+    pytest.importorskip("src.app.workspace")
+    from src.app.workspace import WorkspacePaths
+
+    from plugins.ai_assistant.bridge import WindowBridge
+
+    paths = WorkspacePaths(tmp_path)
+    if not hasattr(paths, "config_trees"):
+        pytest.skip("this ThetaIDE predates workspace layout 3")
+    experiment = paths.config_location("experiment/g/cartpole.yaml")
+    model = paths.config_location("model/basics/dnn.yaml")
+    for file in (experiment, model, paths.config_location("experiment/g/_base.yaml")):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("seed: 1\n", encoding="utf-8")
+    selected = []
+    window = SimpleNamespace(workspace_paths=paths, on_config_file_selected=lambda f, rel: selected.append((f, rel)))
+    bridge = WindowBridge(window, tmp_path)
+
+    assert bridge.experiments() == ["experiment/g/cartpole.yaml"]
+    assert bridge.config_files() == {
+        "experiment": ["experiment/g/_base.yaml", "experiment/g/cartpole.yaml"],
+        "model": ["model/basics/dnn.yaml"],
+    }
+    assert bridge._resolve("experiment/g/cartpole.yaml") == experiment.resolve()
+    assert bridge._resolve("model/basics/dnn.yaml") == model.resolve()
+    assert bridge._resolve(experiment.relative_to(tmp_path).as_posix()) == experiment.resolve()  # the real path
+    assert bridge.is_experiment("experiment/g/cartpole.yaml") and not bridge.is_experiment("model/basics/dnn.yaml")
+    bridge.select_experiment("experiment/g/cartpole.yaml")
+    assert selected == [(experiment.resolve(), "experiment/g/cartpole.yaml")]

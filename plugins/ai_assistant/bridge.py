@@ -152,7 +152,7 @@ def ide_feature(owner: Any, name: str, what: str) -> Any:
 
 
 def host_window(context: Any) -> Any:
-    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.7). Test doubles
+    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.11). Test doubles
     name it `window`."""
     session = getattr(context, "ide_session", None)
     return session() if callable(session) else getattr(context, "window", None)
@@ -347,39 +347,69 @@ class WindowBridge:
             for r in chosen
         ]
 
-    def _config_root(self) -> Path:
+    def _config_trees(self) -> tuple[tuple[str, Path], ...]:
+        """Where the workspace's config files live, as (selector prefix, folder) pairs. Since workspace layout 3
+        a selector `experiment/a/b.yaml` is `experiments/a/b.yaml` and any other selector a file under
+        `shared/profiles`; earlier hosts kept every group in one folder."""
         paths = getattr(self.window, "workspace_paths", None)
-        if paths is not None:
-            return Path(paths.config)
-        try:  # a window-less test double: the workspace's own config folder
-            from src.app.api.workspace import WorkspacePaths
-        except ImportError:  # outside ThetaIDE
-            return self.workspace / "src" / "usr" / "config"
-        return Path(WorkspacePaths(self.workspace).config)
+        if paths is None:
+            try:  # a window-less test double: the workspace's own config folders
+                from src.app.api.workspace import WorkspacePaths
+            except ImportError:  # outside ThetaIDE
+                return (("experiment/", self.workspace / "experiments"), ("", self.workspace / "shared" / "profiles"))
+            paths = WorkspacePaths(self.workspace)
+        trees = getattr(paths, "config_trees", None)
+        if trees is not None:
+            return tuple((prefix, Path(folder)) for prefix, folder in trees)
+        return (("", Path(paths.config)),)
+
+    def _config_file(self, selector: str) -> Path:
+        """The workspace file of config `selector` (group/name.yaml), whether or not it exists."""
+        selector = Path(selector).as_posix()
+        for prefix, folder in self._config_trees():
+            if selector.startswith(prefix) or selector + "/" == prefix:
+                return folder / selector[len(prefix):]
+        raise ToolError(f"{selector} is not a config path.")
+
+    def _config_selector(self, file: Path) -> str | None:
+        """The selector of a workspace config file or folder (experiment/..., group/...), or None."""
+        file = Path(file).resolve()
+        for prefix, folder in self._config_trees():
+            folder = folder.resolve()
+            if file == folder and prefix:
+                return prefix.rstrip("/")
+            if file.is_relative_to(folder) and file != folder:
+                return prefix + file.relative_to(folder).as_posix()
+        return None
+
+    def _experiments_folder(self) -> Path:
+        return self._config_file("experiment")
 
     def experiments(self) -> list[str]:
-        root = self._config_root()
-        folder = next(
-            (root / n for n in ("experiment", "experiments") if (root / n).is_dir()),
-            None,
-        )
-        if folder is None:
+        folder = self._experiments_folder()
+        if not folder.is_dir():
             return []
         return [
-            p.relative_to(root).as_posix()
+            "experiment/" + p.relative_to(folder).as_posix()
             for p in sorted(folder.rglob("*.y*ml"))
-            if not p.name.startswith("_") and not any(part.startswith(".") for part in p.parts)
+            if not p.name.startswith("_") and not any(part.startswith(".") for part in p.relative_to(folder).parts)
         ]
 
     def _resolve(self, path: str) -> Path:
         """A workspace path. Relative paths that start with a config group (experiment/, model/, ...)
-        are inside the config directory; other relative paths are relative to the workspace root."""
+        are config selectors; other relative paths are relative to the workspace root."""
         candidate = Path(path).expanduser()
         if not candidate.is_absolute():
-            root = self._config_root()
             first = candidate.parts[0] if candidate.parts else ""
-            in_config = first not in ("", ".", "..") and ((root / first).is_dir() or (root / candidate).is_file())
-            candidate = (root if in_config else self.workspace) / candidate
+            in_config = False
+            if first not in ("", ".", ".."):
+                try:
+                    config = self._config_file(candidate.as_posix())
+                    group = self._config_file(first)
+                except ToolError:
+                    config = group = None
+                in_config = config is not None and (first == "experiment" or group.is_dir() or config.is_file())
+            candidate = config if in_config else self.workspace / candidate
         resolved = candidate.resolve()
         if not resolved.is_relative_to(self.workspace):
             raise ToolError(f"{path} is outside the workspace ({self.workspace}); only workspace files are allowed.")
@@ -392,19 +422,21 @@ class WindowBridge:
         return resolved
 
     def config_files(self, group: str = "") -> dict[str, list[str]]:
-        root = self._config_root()
         groups: dict[str, list[str]] = {}
-        for path in sorted(root.rglob("*.y*ml")):
-            rel = path.relative_to(root)
-            if any(part.startswith(".") for part in rel.parts) or rel.parts[0] == "hydra":
+        known: set[str] = set()
+        for prefix, folder in self._config_trees():
+            if not folder.is_dir():
                 continue
-            key = rel.parts[0] if len(rel.parts) > 1 else "(root)"
-            if not group or key == group:
-                groups.setdefault(key, []).append(rel.as_posix())
+            for path in sorted(folder.rglob("*.y*ml")):
+                rel = Path(prefix + path.relative_to(folder).as_posix())
+                if any(part.startswith(".") for part in rel.parts) or rel.parts[0] == "hydra":
+                    continue
+                key = rel.parts[0] if len(rel.parts) > 1 else "(root)"
+                known.add(key)
+                if not group or key == group:
+                    groups.setdefault(key, []).append(rel.as_posix())
         if group and not groups:
-            raise ToolError(
-                f"No config group {group!r}. Groups: {', '.join(sorted(p.name for p in root.iterdir() if p.is_dir()))}"
-            )
+            raise ToolError(f"No config group {group!r}. Groups: {', '.join(sorted(known))}")
         return groups
 
     def overview(self, limit: int = 4000) -> str:
@@ -452,12 +484,11 @@ class WindowBridge:
 
     def _refresh_tree(self, written: Path) -> None:
         """Show a new or changed config in the experiment tree."""
-        root = self._config_root().resolve()
         tree = getattr(self.window, "config_tree", None)
-        if tree is None or not written.is_relative_to(root):
+        folder = self._config_selector(written.parent)
+        if tree is None or folder is None:
             return
         try:
-            folder = written.parent.relative_to(root).as_posix()
             self.on_gui(lambda: tree.populate(ensure_expanded=folder))
         except Exception:
             pass  # the file is written; the tree refreshes on its next scan
@@ -500,7 +531,7 @@ class WindowBridge:
     def _experiment_name(self, path: str) -> str | None:
         """The Hydra name of an experiment config (group/name), or None for any other file."""
         resolved = self._resolve(path)
-        folder = (self._config_root() / "experiment").resolve()
+        folder = self._experiments_folder().resolve()
         if resolved.suffix not in (".yaml", ".yml") or not resolved.is_relative_to(folder):
             return None
         if resolved.name.startswith("_"):
@@ -564,12 +595,15 @@ class WindowBridge:
         return f"Opened {resolved.relative_to(self.workspace)}" + (f" at line {line}." if line else ".")
 
     def select_experiment(self, path: str) -> str:
-        root = self._config_root()
-        resolved = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
-        if not resolved.is_file() or not resolved.is_relative_to(root.resolve()):
+        resolved = self._resolve(path) if not Path(path).is_absolute() else Path(path).resolve()
+        rel = self._config_selector(resolved)
+        if not resolved.is_file() or rel is None:
             raise ToolError(f"{path} is not an experiment config. Call list_experiments for valid paths.")
-        rel = resolved.relative_to(root.resolve()).as_posix()
-        ide_feature(self.window, "on_config_file_opened", "select experiments")(resolved, rel)
+        # The window selects a config through its tree's handler; ThetaIDE's daemon before 3.11 named it differently.
+        select = getattr(self.window, "on_config_file_selected", None) or getattr(self.window, "on_config_file_opened", None)
+        if select is None:
+            ide_feature(self.window, "on_config_file_selected", "select experiments")
+        select(resolved, rel)
         return (
             f"Selected {rel}. The IDE validates it in the background; call launch_experiment once the user "
             "wants it run (it reports if validation has not finished)."
@@ -640,7 +674,7 @@ class WindowBridge:
         bare = bare if bare.endswith((".yaml", ".yml")) else f"{bare}.yaml"
         name = self._experiment_name(path) if path.endswith((".yaml", ".yml")) else None
         name = name or self._experiment_name(f"experiment/{bare}")
-        if name is None or not (self._config_root() / "experiment" / f"{name}.yaml").is_file():
+        if name is None or not self._config_file(f"experiment/{name}.yaml").is_file():
             raise ToolError(f"{path} is not an experiment config. Call list_experiments for valid paths.")
         return name
 

@@ -10,5 +10,5 @@
   "extra": {
     "has_settings": true
   },
-  "sdk": ">=3.7,<4"
+  "sdk": ">=3.11,<4"
 }

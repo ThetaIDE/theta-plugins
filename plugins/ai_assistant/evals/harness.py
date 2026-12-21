@@ -77,7 +77,7 @@ class ScenarioBridge:
 
     @property
     def files(self) -> dict[str, str]:
-        """Every config the overview advertises, readable like the real workspace's in/config.
+        """Every config the overview advertises, readable like the real workspace's config files.
 
         Experiment files are the runs' configs; a scenario's own "files" entries override or add.
         """
@@ -98,7 +98,9 @@ class ScenarioBridge:
 
     @staticmethod
     def _normal(path: str) -> str:
-        return path.strip().lstrip("./").removeprefix("src/usr/config/").removeprefix("in/config/")
+        path = path.strip().lstrip("./").removeprefix("src/usr/config/").removeprefix("in/config/")
+        path = path.removeprefix("shared/profiles/")  # workspace layout 3: experiments/ holds group experiment
+        return "experiment/" + path.removeprefix("experiments/") if path.startswith("experiments/") else path
 
     def experiments(self) -> list[str]:
         return sorted(p for p in self.files if p.startswith("experiment/"))

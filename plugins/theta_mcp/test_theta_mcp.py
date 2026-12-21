@@ -1136,7 +1136,7 @@ def test_the_tools_work_over_a_headless_session(tmp_path):
     from src.app.workspace import WorkspacePaths
 
     workspace = tmp_path / "ws"
-    folder = WorkspacePaths(workspace).config / "experiment" / "g"  # src/usr/config since ThetaIDE 3
+    folder = WorkspacePaths(workspace).config_location("experiment/g")  # experiments/g since workspace layout 3
     folder.mkdir(parents=True)
     (folder / "cartpole.yaml").write_text("experiment_id: cartpole\n", encoding="utf-8")
     session = HeadlessSession(workspace, tmp_path / ".thetaide", jobs=Jobs(), backend=Backend(),
@@ -1472,7 +1472,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
     window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
     bridge = bridge_module.WindowBridge(window, tmp_path)
-    bridge._config_root = lambda: config
+    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
     run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
 
     def accepted(*, start, extra_overrides, label, strict, done=None):
@@ -1507,3 +1507,35 @@ def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_pa
     assert [p.parent.name for p in result_files(tmp_path / "ppo", "metrics.csv")] == ["version_0", "seed_1"]
     assert MetricSource(tmp_path, []).load() == {"dqn:eval/reward": ([0, 1], [0.0, 3.0]),
                                                  "ppo:eval/reward": ([0, 1], [0.0, 2.0])}
+
+
+def test_configs_follow_workspace_layout_3(tmp_path):
+    """Experiments live in experiments/, every other group in shared/profiles/; selectors are unchanged."""
+    pytest.importorskip("src.app.workspace")
+    from src.app.workspace import WorkspacePaths
+
+    from plugins.theta_mcp.ide_tools.bridge import WindowBridge
+
+    paths = WorkspacePaths(tmp_path)
+    if not hasattr(paths, "config_trees"):
+        pytest.skip("this ThetaIDE predates workspace layout 3")
+    experiment = paths.config_location("experiment/g/cartpole.yaml")
+    model = paths.config_location("model/basics/dnn.yaml")
+    for file in (experiment, model, paths.config_location("experiment/g/_base.yaml")):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("seed: 1\n", encoding="utf-8")
+    selected = []
+    window = SimpleNamespace(workspace_paths=paths, on_config_file_selected=lambda f, rel: selected.append((f, rel)))
+    bridge = WindowBridge(window, tmp_path)
+
+    assert bridge.experiments() == ["experiment/g/cartpole.yaml"]
+    assert bridge.config_files() == {
+        "experiment": ["experiment/g/_base.yaml", "experiment/g/cartpole.yaml"],
+        "model": ["model/basics/dnn.yaml"],
+    }
+    assert bridge._resolve("experiment/g/cartpole.yaml") == experiment.resolve()
+    assert bridge._resolve("model/basics/dnn.yaml") == model.resolve()
+    assert bridge._resolve(experiment.relative_to(tmp_path).as_posix()) == experiment.resolve()  # the real path
+    assert bridge.is_experiment("experiment/g/cartpole.yaml") and not bridge.is_experiment("model/basics/dnn.yaml")
+    bridge.select_experiment("experiment/g/cartpole.yaml")
+    assert selected == [(experiment.resolve(), "experiment/g/cartpole.yaml")]

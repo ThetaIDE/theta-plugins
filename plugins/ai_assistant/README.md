@@ -64,7 +64,7 @@ The **Why did it fail?**, **Compare last two** and **Tune it** chips under the c
 | `launch_experiment`, `stop_run` | Start or stop compute. **Each one asks for your confirmation first.** A launch can name the experiment and run it as a labelled variant, with extra overrides and several seeds; the settings are validated before you are asked |
 | `wait_for_runs` | Wait until runs finish, then report how each ended and its final metric values |
 
-Paths that start with a config group (`experiment/`, `model/`, …) refer to the workspace's config folder (`src/usr/config`). Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
+Paths that start with a config group (`experiment/`, `model/`, …) are config files: `experiment/…` is in the workspace's `experiments/` folder, every other group in `shared/profiles/`. Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
 
 ### Comparing variants
 
