@@ -2,7 +2,7 @@
   "id": "slurm",
   "name": "Slurm scheduler",
   "kind": "package",
-  "version": "3.0.0",
+  "version": "3.2.0",
   "description": "Run experiments on Slurm clusters: site setup, job submission, resource headers and a scheduler monitor. Sites are authored in the workspace.",
   "author": {
     "name": "Theta-IDE Team"
@@ -11,6 +11,9 @@
   "license": "MIT",
   "storage_version": 3,
   "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.9,<4"
+  },
   "dependencies": {
     "components": [],
     "pip": [
@@ -22,7 +25,7 @@
       "id": "slurm",
       "kind": "scheduler",
       "entry_point": "execution.py:Scheduler",
-      "scheduler_api": 2,
+      "scheduler_api": 3,
       "contribution_api": 1,
       "readiness": {
         "config": [
@@ -47,12 +50,127 @@
           "slot": "monitor.scheduler",
           "availability": "ready"
         }
-      ]
+      ],
+      "experiment_settings": {
+        "resources": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Hardware this experiment asks Slurm for, over the site profile's own resources.",
+          "additionalProperties": false,
+          "properties": {
+            "partition": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The partition to submit to."
+            },
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The account to charge."
+            },
+            "qos": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The quality of service."
+            },
+            "cores": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "CPU cores per task.",
+              "default": 4
+            },
+            "memory": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ],
+              "description": "Memory, such as 8G.",
+              "default": "8G"
+            },
+            "time": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ],
+              "description": "Time limit, such as 01:00:00.",
+              "default": "01:00:00"
+            },
+            "gpus": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "GPUs per allocation.",
+              "default": 0
+            },
+            "nodes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Nodes per allocation.",
+              "default": 1
+            },
+            "ntasks": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Tasks per allocation; Theta allocations take one."
+            },
+            "gpu_type": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The GPU type, used with the site's gres_format."
+            },
+            "gres": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A generic resource request that replaces the one built from gpus."
+            },
+            "no_gres": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Send no --gres flag."
+            }
+          }
+        },
+        "consolidate": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Put every method into one allocation instead of one per method."
+        }
+      }
     }
   ],
   "payload": {
     "implementations": [
       "__init__.py",
+      "capacity.py",
       "commands.py",
       "execution.py",
       "headers.py",

@@ -2,7 +2,7 @@
   "id": "d3rlpy-suite",
   "name": "d3rlpy Offline RL Suite",
   "kind": "method",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Offline RL algorithms (CQL, IQL, TD3+BC, BC) powered by d3rlpy, with Theta models as CQL critics and as the policy of discrete CQL-SAC.",
   "author": "Takuma Seno & d3rlpy Contributors",
   "tags": [
@@ -17,7 +17,7 @@
   "storage_version": 3,
   "api_version": 1,
   "compatibility": {
-    "sdk": ">=3.6,<4"
+    "sdk": ">=3.7,<4"
   },
   "dependencies": {
     "pip": [
@@ -67,7 +67,20 @@
           "config": "data_module",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "dataset_sizes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Nested training-set sizes in transitions, increasing; each size trains a fresh learner on whole episodes drawn from the dataset. Replaces eval_freq_steps."
+        }
+      }
     },
     {
       "id": "d3rlpy/cql",
@@ -109,7 +122,20 @@
           "config": "data_module",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "dataset_sizes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Nested training-set sizes in transitions, increasing; each size trains a fresh learner on whole episodes drawn from the dataset. Replaces eval_freq_steps."
+        }
+      }
     },
     {
       "id": "d3rlpy/cql_sac",
@@ -151,7 +177,20 @@
           "config": "data_module",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "dataset_sizes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Nested training-set sizes in transitions, increasing; each size trains a fresh learner on whole episodes drawn from the dataset. Replaces eval_freq_steps."
+        }
+      }
     },
     {
       "id": "d3rlpy/iql",
@@ -193,7 +232,20 @@
           "config": "data_module",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "dataset_sizes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Nested training-set sizes in transitions, increasing; each size trains a fresh learner on whole episodes drawn from the dataset. Replaces eval_freq_steps."
+        }
+      }
     },
     {
       "id": "d3rlpy/td3_bc",
@@ -235,7 +287,20 @@
           "config": "data_module",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "dataset_sizes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Nested training-set sizes in transitions, increasing; each size trains a fresh learner on whole episodes drawn from the dataset. Replaces eval_freq_steps."
+        }
+      }
     },
     {
       "id": "d3rlpy/vector",
@@ -308,6 +373,11 @@
           "batch_size": {
             "type": "integer",
             "minimum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Updates between logged epochs; n_steps must be a multiple of it. Default: min(1000, n_steps)."
           }
         }
       },
@@ -391,6 +461,11 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Updates between logged epochs; n_steps must be a multiple of it. Default: min(1000, n_steps)."
           }
         }
       },
@@ -426,6 +501,11 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 1
+          },
+          "n_steps_per_epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Updates between logged epochs; n_steps must be a multiple of it. Default: min(1000, n_steps)."
           }
         }
       },

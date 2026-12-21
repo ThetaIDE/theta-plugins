@@ -31,58 +31,16 @@ def compose_site(site, configs):
         GlobalHydra.instance().clear()
 
 
-def test_slurm_compute_node_defaults():
-    site_cfg = OmegaConf.create({
-        "name": "cluster",
-        "mail_user": "test@example.com",
-        "mail_type": "END,FAIL",
-        "resources": {
-            "partition": "gpu",
-            "cores": 16,
-            "memory": "32G",
-            "time": "01:00:00",
-            "gpus": 1,
-        },
-        "compute_resources": {
-            "partition": "cpu",
-            "cores": 4,
-            "memory": "8G",
-            "time": "01:00:00",
-            "gpus": 0,
-        },
-    })
-
-    # Test 1: Targeting compute nodes (cpu partition) without explicit cores/memory in exp
+def test_partition_override_retains_site_resources():
     cfg = OmegaConf.create({
-        "site": site_cfg,
-        "partition": "cpu",
-        "consolidate": False,
-        "resources": {
-            "cores": None,
-            "memory": None,
-        },
+        "resources": {"partition": "cpu"},
+        "site": {"resources": {"partition": "gpu", "cores": 16, "memory": "32G", "gpus": 1}},
     })
-    header = generate_sbatch_header("test_job", "logs", cfg, is_consolidated=False)
+    header = generate_sbatch_header("test_job", "logs", cfg)
     assert "#SBATCH --partition=cpu" in header
-    assert "#SBATCH --cpus-per-task=4" in header
-    assert "#SBATCH --mem=8G" in header
-    assert "--gres" not in header
-
-    # Test 2: Targeting GPU partition retains 16 cores and 32G
-    cfg_gpu = OmegaConf.create({
-        "site": site_cfg,
-        "partition": "gpu",
-        "consolidate": False,
-        "resources": {
-            "cores": None,
-            "memory": None,
-        },
-    })
-    header_gpu = generate_sbatch_header("test_gpu_job", "logs", cfg_gpu, is_consolidated=False)
-    assert "#SBATCH --partition=gpu" in header_gpu
-    assert "#SBATCH --cpus-per-task=16" in header_gpu
-    assert "#SBATCH --mem=32G" in header_gpu
-    assert "#SBATCH --gres=gpu:1" in header_gpu
+    assert "#SBATCH --cpus-per-task=16" in header
+    assert "#SBATCH --mem=32G" in header
+    assert "#SBATCH --gres=gpu:1" in header
 
 
 def test_slurm_split_partition_sites(site_configs):

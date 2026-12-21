@@ -15,35 +15,6 @@ from src.app.api.execution import provider_worker_command
 from .shell import env_block, python_cmd as shell_python_cmd
 
 
-def get_gres_header(res, site_cfg):
-    """Generate the appropriate --gres header.
-
-    Emits --gres=gpu:{gpus} automatically when gpus > 0 unless explicitly disabled.
-    """
-    gpus = res.get("gpus")
-    gres = res.get("gres")
-    gpu_type = res.get("gpu_type")
-    no_gres = res.get("no_gres") or getattr(site_cfg, "no_gres", False)
-    partition = str(res.get("partition", "")).lower()
-    is_cpu_partition = partition in ("common", "serial", "cpu", "standard", "debug_cpu")
-
-    if no_gres or is_cpu_partition or gres in ("none", "False", "false") or not gpus or int(gpus) == 0:
-        return ""
-    if gres:
-        return f"#SBATCH --gres={gres}\n"
-
-    # Optional site-specific gres format template (e.g., "gpu:{gpu_type}:{gpus}")
-    gres_format = getattr(site_cfg, "gres_format", None)
-    if gres_format and gpu_type:
-        return f"#SBATCH --gres={gres_format.format(gpu_type=gpu_type, gpus=gpus)}\n"
-    elif gres_format and not gpu_type and "{gpu_type}" not in gres_format:
-        return f"#SBATCH --gres={gres_format.format(gpus=gpus)}\n"
-
-    if gpu_type:
-        return f"#SBATCH --gres=gpu:{gpu_type}:{gpus}\n"
-    return f"#SBATCH --gres=gpu:{gpus}\n"
-
-
 def generate_sbatch_header(job_name, log_dir, cfg, dependency=None, dependency_type="afterok", is_consolidated=False, resources=None):
     """Generate standardized SBATCH script header using pure Hydra composition."""
     site_cfg = getattr(cfg, "site", None)
@@ -73,7 +44,8 @@ def generate_sbatch_header(job_name, log_dir, cfg, dependency=None, dependency_t
         script += f"#SBATCH --partition={partition}\n"
     for key in ("account", "qos"):
         if res.get(key): script += f"#SBATCH --{key}={res[key]}\n"
-    script += get_gres_header(res, site_cfg)
+    if res["gpus"] and res.get("gres"):
+        script += f"#SBATCH --gres={res['gres']}\n"
     if time:
         script += f"#SBATCH --time={time}\n"
     if nodes:

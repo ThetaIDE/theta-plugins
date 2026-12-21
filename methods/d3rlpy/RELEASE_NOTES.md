@@ -1,3 +1,10 @@
+# 2.3.1
+
+- Declares `n_steps_per_epoch` for every algorithm and `dataset_sizes` as an experiment-level setting
+  (`experiment_settings`, SDK 3.7). Theta's config verifier rejects settings a component does not declare.
+- The `d3rlpy/cql` profile lists d3rlpy's discrete CQL defaults, `alpha: 1.0` and `target_update_interval: 8000`, so experiments
+  show the values they train with. Training is unchanged.
+
 # 2.3.0
 
 - `d3rlpy/cql_sac`: discrete CQL on SAC. d3rlpy's DiscreteSAC with CQL's conservative term on each critic, and a

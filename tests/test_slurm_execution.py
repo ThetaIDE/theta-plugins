@@ -20,7 +20,6 @@ from src.app.sites import transfer
 from src.app.sites.policy import DEFAULTS
 from src.app.sites.publication import Publisher
 from src.app.sites.storage import read_json
-from src.app.sites.storage import workspace_id
 from src.app.sites.storage import write_json
 from types import SimpleNamespace
 
@@ -65,7 +64,6 @@ def managed(tmp_path, script=None):
     root, scratch, work = [tmp_path / name for name in ('control', 'scratch', 'work')]
     for path in (root, scratch, work): path.mkdir(parents=True)
     (root / 'run_pipeline.py').write_text(script or '# worker\n')
-    workspace_id(root)
     from package_fixtures import install_package
     install_package(root, 'slurm', tmp_path / 'archives')
     install_package(root, 'optuna', tmp_path / 'archives')

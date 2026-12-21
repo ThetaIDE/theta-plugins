@@ -2,7 +2,7 @@
   "id": "sb3-suite",
   "name": "Stable-Baselines3 Suite",
   "kind": "method",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Standard reinforcement learning algorithms (PPO, DQN, A2C, SAC) powered by Stable-Baselines3.",
   "author": "DLR-RM & SB3 Contributors",
   "tags": [
@@ -15,7 +15,7 @@
   "storage_version": 3,
   "api_version": 1,
   "compatibility": {
-    "sdk": ">=3.6,<4"
+    "sdk": ">=3.7,<4"
   },
   "dependencies": {
     "pip": [
@@ -84,7 +84,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/dqn",
@@ -144,7 +153,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/ppo",
@@ -209,7 +227,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     },
     {
       "id": "sb3/sac",
@@ -264,7 +291,16 @@
           "config": "dataset_path",
           "present": false
         }
-      ]
+      ],
+      "experiment_settings": {
+        "parallel_eval": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Run one evaluation environment per episode and batch policy inference across them."
+        }
+      }
     }
   ],
   "payload": {
@@ -312,7 +348,12 @@
             ]
           },
           "learning_rate": {
-            "type": "string"
+            "type": [
+              "number",
+              "object"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "A constant rate, or a mapping {type: linear, initial, final}."
           },
           "n_steps": {
             "type": "integer"
@@ -363,6 +404,15 @@
             ],
             "default": null,
             "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
+          },
+          "max_grad_norm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Gradient norm clipping."
+          },
+          "normalize_advantage": {
+            "type": "boolean",
+            "description": "Normalize advantages."
           }
         }
       },
@@ -381,7 +431,12 @@
             ]
           },
           "learning_rate": {
-            "type": "string"
+            "type": [
+              "number",
+              "object"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "A constant rate, or a mapping {type: linear, initial, final}."
           },
           "buffer_size": {
             "type": "integer"
@@ -441,6 +496,31 @@
             ],
             "default": null,
             "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
+          },
+          "gradient_steps": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Gradient steps per rollout; -1 does as many as environment steps."
+          },
+          "exploration_initial_eps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "exploration_final_eps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "tau": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Soft target update coefficient; 1 copies the network."
+          },
+          "max_grad_norm": {
+            "type": "number",
+            "exclusiveMinimum": 0
           }
         }
       },
@@ -459,7 +539,12 @@
             ]
           },
           "learning_rate": {
-            "type": "string"
+            "type": [
+              "number",
+              "object"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "A constant rate, or a mapping {type: linear, initial, final}."
           },
           "ent_coef": {
             "type": "number",
@@ -520,6 +605,41 @@
             ],
             "default": null,
             "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
+          },
+          "vf_coef": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Weight of the value loss."
+          },
+          "max_grad_norm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Gradient norm clipping."
+          },
+          "target_kl": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "Stop an update's epochs once the approximate KL exceeds 1.5 times this; null never stops early."
+          },
+          "normalize_advantage": {
+            "type": "boolean",
+            "description": "Normalize advantages within each minibatch."
+          },
+          "clip_range_vf": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "Value clipping range; null leaves values unclipped."
+          },
+          "profile_updates": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Profile PPO updates 2..N+1 with torch.profiler; 0 turns it off."
           }
         }
       },
@@ -538,7 +658,12 @@
             ]
           },
           "learning_rate": {
-            "type": "string"
+            "type": [
+              "number",
+              "object"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "A constant rate, or a mapping {type: linear, initial, final}."
           },
           "buffer_size": {
             "type": "integer"
@@ -595,6 +720,14 @@
             ],
             "default": null,
             "description": "An environment package's one-step lookahead wrapper, export://<package>/<name>, applied to every vector environment for training and evaluation. It appends each action's simulated outcome to the observation, for models that read it (BlendRL Bets rule checks). Requires observation_scaling: none; not with save_dataset."
+          },
+          "gradient_steps": {
+            "type": "integer",
+            "minimum": -1
+          },
+          "train_freq": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       }

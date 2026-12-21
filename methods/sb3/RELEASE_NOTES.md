@@ -1,3 +1,17 @@
+# 3.1.0
+
+- Declares `parallel_eval` as an experiment-level setting of its algorithms. Theta's core no longer
+  defines it, so the config verifier accepts it only in experiments that select an SB3 algorithm.
+  Requires a Theta host with SDK 3.7 or later.
+
+# 3.0.1
+
+- Declares the SB3 options experiments already pass: PPO `vf_coef`, `max_grad_norm`, `target_kl`, `normalize_advantage`,
+  `clip_range_vf` and `profile_updates`; A2C `max_grad_norm` and `normalize_advantage`; DQN `gradient_steps`,
+  `exploration_initial_eps`, `exploration_final_eps`, `tau` and `max_grad_norm`; SAC `gradient_steps` and `train_freq`.
+  Theta's config verifier rejects settings a component does not declare.
+- `learning_rate` is declared as a number or a linear schedule mapping, as the runner reads it (it was declared as text).
+
 # 3.0.0
 
 Evaluation is sampled only. Each evaluation runs `eval_episodes` episodes with stochastic actions;

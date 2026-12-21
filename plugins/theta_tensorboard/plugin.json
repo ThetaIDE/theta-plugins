@@ -1,0 +1,8 @@
+{
+  "id": "tensorboard",
+  "name": "TensorBoard",
+  "description": "TensorBoard's own dashboard for runs logged with Log to TensorBoard, served locally.",
+  "default_enabled": true,
+  "icon": "tensorboard.svg",
+  "sdk": ">=3.8,<4"
+}

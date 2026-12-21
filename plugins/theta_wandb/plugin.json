@@ -1,0 +1,8 @@
+{
+  "id": "wandb",
+  "name": "Weights & Biases",
+  "description": "Your W&B sign-in, and the open experiment's W&B runs: open them in the browser or sync offline ones.",
+  "default_enabled": true,
+  "icon": "wandb.svg",
+  "sdk": ">=3.8,<4"
+}

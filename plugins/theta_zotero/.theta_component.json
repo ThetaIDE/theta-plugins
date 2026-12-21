@@ -1,0 +1,38 @@
+{
+  "id": "zotero",
+  "name": "Zotero",
+  "kind": "package",
+  "version": "1.1.0",
+  "description": "Browse, search and cite papers from selected Zotero collections, and give agents the same collections over MCP.",
+  "storage_version": 3,
+  "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.10,<4"
+  },
+  "dependencies": {
+    "pip": [
+      "mcp>=2.3",
+      "pydantic>=2,<3"
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "zotero",
+      "kind": "plugin",
+      "entry_point": "panel.py:ZoteroPlugin"
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "library.py",
+      "panel.py",
+      "mcp_server.py"
+    ],
+    "resources": [
+      "zotero.svg"
+    ],
+    "configs": {}
+  },
+  "config_paths": []
+}

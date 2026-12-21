@@ -448,11 +448,7 @@ def build_blender_module(
         blender_model_name = blender_model
     elif isinstance(blender_model, dict) or hasattr(blender_model, "items"):
         model_spec = dict(blender_model)
-        blender_model_name = (
-            model_spec.get("name")
-            or model_spec.get("architecture")
-            or model_spec.get("type")
-        )
+        blender_model_name = model_spec.get("name")
 
     if blender_mode == "logic":
         selected_reasoner = blender_model_name or reasoner
@@ -723,9 +719,7 @@ class BlenderActorCritic(nn.Module):
                     s_dict = {"type": self.reasoner or "nsfr", "rules": symbolic_cfg}
                 else:
                     s_dict = dict(symbolic_cfg) if hasattr(symbolic_cfg, "items") else {}
-                    s_type = _get_val(
-                        s_dict, "type", _get_val(s_dict, "name", _get_val(s_dict, "reasoner", self.reasoner or "nsfr"))
-                    )
+                    s_type = _get_val(s_dict, "name", self.reasoner or "nsfr")
                     s_dict["type"] = s_type
                     if "rules" not in s_dict and s_type in ("nsfr", "neumann"):
                         s_dict["rules"] = self.get_cfg("rules", "default")
@@ -736,11 +730,7 @@ class BlenderActorCritic(nn.Module):
                     n_dict = {"module_type": "neural", "architecture": neural_cfg}
                 else:
                     n_dict = dict(neural_cfg) if hasattr(neural_cfg, "items") else {}
-                    arch = _get_val(
-                        n_dict,
-                        "architecture",
-                        _get_val(n_dict, "type", _get_val(n_dict, "name", self.architecture or "dnn")),
-                    )
+                    arch = _get_val(n_dict, "name", self.architecture or "dnn")
                     n_dict["architecture"] = arch
                     n_dict["module_type"] = "neural"
                 modules_list.append(n_dict)
