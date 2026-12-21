@@ -1,0 +1,8 @@
+{
+  "id": "zotero",
+  "name": "Zotero",
+  "description": "Browse, search and cite papers from selected Zotero collections.",
+  "default_enabled": true,
+  "icon": "zotero.svg",
+  "sdk": ">=3.10,<4"
+}

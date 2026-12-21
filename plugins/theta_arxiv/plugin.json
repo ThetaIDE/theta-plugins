@@ -1,0 +1,8 @@
+{
+  "id": "arxiv_papers",
+  "name": "arXiv Papers",
+  "description": "Search arXiv for the papers behind your methods, models and environments, by component tag. Read abstracts, open PDFs and copy BibTeX.",
+  "default_enabled": true,
+  "icon": "arxiv.svg",
+  "sdk": ">=3.10,<4"
+}

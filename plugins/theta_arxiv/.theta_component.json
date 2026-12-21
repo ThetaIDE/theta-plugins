@@ -1,0 +1,38 @@
+{
+  "id": "arxiv_papers",
+  "name": "arXiv Papers",
+  "kind": "package",
+  "version": "1.1.0",
+  "description": "Search arXiv for the papers behind your methods, models and environments, by component tag. Read abstracts, open PDFs and copy BibTeX.",
+  "storage_version": 3,
+  "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.10,<4"
+  },
+  "dependencies": {
+    "pip": [
+      "arxiv>=2.1",
+      "truststore>=0.9"
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "arxiv_papers",
+      "kind": "plugin",
+      "entry_point": "__init__.py:ArxivPapersPlugin"
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "catalog.py",
+      "search.py",
+      "panel.py"
+    ],
+    "resources": [
+      "arxiv.svg"
+    ],
+    "configs": {}
+  },
+  "config_paths": []
+}

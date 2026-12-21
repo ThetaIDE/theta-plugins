@@ -1,0 +1,50 @@
+{
+  "id": "tensorboard",
+  "name": "TensorBoard",
+  "kind": "package",
+  "version": "2.1.0",
+  "description": "Write every run's metrics as TensorBoard event files, and inspect them, graphs and histograms in full fidelity.",
+  "storage_version": 3,
+  "api_version": 1,
+  "compatibility": {
+    "sdk": ">=3.8,<4"
+  },
+  "dependencies": {
+    "pip": [
+      "tensorboard>=2.12"
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "tensorboard",
+      "kind": "plugin",
+      "entry_point": "plugin.py:TensorBoardPlugin"
+    },
+    {
+      "id": "tensorboard",
+      "kind": "telemetry_sink",
+      "entry_point": "sink.py:create_sink",
+      "label": "Log to TensorBoard",
+      "results": {
+        "category": "tensorboard",
+        "patterns": [
+          "events.out.tfevents*"
+        ]
+      }
+    }
+  ],
+  "payload": {
+    "implementations": [
+      "__init__.py",
+      "plugin.py",
+      "panel.py",
+      "server.py",
+      "sink.py"
+    ],
+    "resources": [
+      "tensorboard.svg"
+    ],
+    "configs": {}
+  },
+  "config_paths": []
+}

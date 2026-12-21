@@ -77,6 +77,10 @@ rewritten by source conversion.
 - Slurm owns submission, allocation validation, job headers and allocation-side
   supervision; it ships no site profiles. Clusters are workspace-authored site packages.
 - Optuna owns its Hydra sweeper profile, study storage, pruning and parallel trials.
+- `arxiv_papers` (`plugins/theta_arxiv`), `tensorboard` (`plugins/theta_tensorboard`) and `zotero`
+  (`plugins/theta_zotero`) left the IDE in SDK 3.10 so they can be uninstalled. Their package IDs, panel
+  IDs, command IDs and the `telemetry.sinks.tensorboard` key are unchanged. The folders carry a `theta_`
+  prefix so a test's `sys.path` never shadows the `tensorboard` library.
 - d3rlpy targets its 2.x API and requires an explicit transition dataset. It
   reports unsupported algorithms/APIs rather than falling back to another
   algorithm, synthesizing data, or silently omitting training.
