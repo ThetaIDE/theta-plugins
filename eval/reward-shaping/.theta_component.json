@@ -2,7 +2,21 @@
   "id": "reward-shaping",
   "name": "Potential-Based Reward Shaping",
   "kind": "evaluator",
-  "version": "1.1.0",
+  "version": "1.1.1",
+  "references": [
+    {
+      "title": "Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping",
+      "authors": [
+        "Andrew Y. Ng",
+        "Daishi Harada",
+        "Stuart J. Russell"
+      ],
+      "venue": "International Conference on Machine Learning (ICML)",
+      "year": 1999,
+      "pdf": "https://people.eecs.berkeley.edu/~pabbeel/cs287-fa09/readings/NgHaradaRussell-shaping-ICML1999.pdf",
+      "abstract": "This paper investigates conditions under which modifications to the reward function of a Markov decision process preserve the optimal policy. It is shown that, besides the positive linear transformation familiar from utility theory, one can add a reward for transitions between states that is expressible as the difference in value of an arbitrary potential function applied to those states. Furthermore, this is shown to be a necessary condition for invariance, in the sense that any other transformation may yield suboptimal policies unless further assumptions are made about the underlying MDP. These results shed light on the practice of reward shaping, a method used in reinforcement learning whereby additional training rewards are used to guide the learning agent. In particular, some well-known \"bugs\" in reward shaping procedures are shown to arise from non-potential-based rewards, and methods are given for constructing shaping potentials corresponding to distance-based and subgoal-based heuristics. We show that such potentials can lead to substantial reductions in learning time."
+    }
+  ],
   "description": "Potential-based reward shaping hooks using Early Prediction (EP) septic shock classifiers for offline RL.",
   "author": {
     "name": "Theta Clinical Team"
@@ -10,6 +24,7 @@
   "created_at": "2026-10-18T00:00:00Z",
   "config_path": "eval/mimic/reward_shaping.yaml",
   "compatibility": {
+    "sdk": ">=3.11,<4",
     "theta": ">=2.0.0"
   },
   "config_paths": [

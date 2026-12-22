@@ -2,7 +2,36 @@
   "id": "nsfr",
   "name": "Neural Symbolic Forward Reasoner (NSFR)",
   "kind": "model",
-  "version": "1.2.0",
+  "version": "1.2.1",
+  "references": [
+    {
+      "title": "Neuro-Symbolic Forward Reasoning",
+      "authors": [
+        "Hikaru Shindo",
+        "Devendra Singh Dhami",
+        "Kristian Kersting"
+      ],
+      "venue": "arXiv",
+      "year": 2021,
+      "doi": "10.48550/arXiv.2110.09383",
+      "url": "https://arxiv.org/abs/2110.09383",
+      "pdf": "https://arxiv.org/pdf/2110.09383",
+      "abstract": "Reasoning is an essential part of human intelligence and thus has been a long-standing goal in artificial intelligence research. With the recent success of deep learning, incorporating reasoning with deep learning systems, i.e., neuro-symbolic AI has become a major field of interest. We propose the Neuro-Symbolic Forward Reasoner (NSFR), a new approach for reasoning tasks taking advantage of differentiable forward-chaining using first-order logic. The key idea is to combine differentiable forward-chaining reasoning with object-centric (deep) learning. Differentiable forward-chaining reasoning computes logical entailments smoothly, i.e., it deduces new facts from given facts and rules in a differentiable manner. The object-centric learning approach factorizes raw inputs into representations in terms of objects. Thus, it allows us to provide a consistent framework to perform the forward-chaining inference from raw inputs. NSFR factorizes the raw inputs into the object-centric representations, converts them into probabilistic ground atoms, and finally performs differentiable forward-chaining inference using weighted rules for inference. Our comprehensive experimental evaluations on object-centric reasoning data sets, 2D Kandinsky patterns and 3D CLEVR-Hans, and a variety of tasks show the effectiveness and advantage of our approach."
+    },
+    {
+      "title": "Differentiable Inductive Logic Programming for Structured Examples",
+      "authors": [
+        "Hikaru Shindo",
+        "Masaaki Nishino",
+        "Akihiro Yamamoto"
+      ],
+      "venue": "AAAI Conference on Artificial Intelligence",
+      "year": 2021,
+      "doi": "10.1609/aaai.v35i6.16637",
+      "pdf": "https://arxiv.org/pdf/2103.01719",
+      "abstract": "The differentiable implementation of logic yields a seamless combination of symbolic reasoning and deep neural networks. Recent research, which has developed a differentiable framework to learn logic programs from examples, can even acquire reasonable solutions from noisy datasets. However, this framework severely limits expressions for solutions, e.g., no function symbols are allowed, and the shapes of clauses are fixed. As a result, the framework cannot deal with structured examples. Therefore we propose a new framework to learn logic programs from noisy and structured examples, including the following contributions. First, we propose an adaptive clause search method by looking through structured space, which is defined by the generality of the clauses, to yield an efficient search space for differentiable solvers. Second, we propose for ground atoms an enumeration algorithm, which determines a necessary and sufficient set of ground atoms to perform differentiable inference functions. Finally, we propose a new method to compose logic programs softly, enabling the system to deal with complex programs consisting of several clauses. Our experiments show that our new framework can learn logic programs from noisy and structured examples, such as sequences or trees. Our framework can be scaled to deal with complex programs that consist of several clauses with function symbols."
+    }
+  ],
   "description": "Differentiable forward reasoning engine computing soft valuations over first-order logic clauses.",
   "author": {
     "name": "Hikaru Shindo"
@@ -12,6 +41,7 @@
     "model/nsfr.yaml"
   ],
   "compatibility": {
+    "sdk": ">=3.11,<4",
     "theta": ">=2.0.0"
   },
   "parameter_schema": {

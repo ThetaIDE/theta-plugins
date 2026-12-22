@@ -2,7 +2,32 @@
   "id": "mimic-env",
   "name": "MIMIC-III Clinical Environment Suite",
   "kind": "env",
-  "version": "1.1.0",
+  "version": "1.1.1",
+  "compatibility": {
+    "sdk": ">=3.11,<4"
+  },
+  "references": [
+    {
+      "title": "MIMIC-III, a freely accessible critical care database",
+      "authors": [
+        "Alistair E. W. Johnson",
+        "Tom J. Pollard",
+        "Lu Shen",
+        "Li-wei H. Lehman",
+        "Mengling Feng",
+        "Mohammad Ghassemi",
+        "Benjamin Moody",
+        "Peter Szolovits",
+        "Leo Anthony Celi",
+        "Roger G. Mark"
+      ],
+      "venue": "Scientific Data",
+      "year": 2016,
+      "doi": "10.1038/sdata.2016.35",
+      "pdf": "https://www.nature.com/articles/sdata201635.pdf",
+      "abstract": "MIMIC-III (‘Medical Information Mart for Intensive Care’) is a large, single-center database comprising information relating to patients admitted to critical care units at a large tertiary care hospital. Data includes vital signs, medications, laboratory measurements, observations and notes charted by care providers, fluid balance, procedure codes, diagnostic codes, imaging reports, hospital length of stay, survival data, and more. The database supports applications including academic and industrial research, quality improvement initiatives, and higher education coursework."
+    }
+  ],
   "description": "ICU sepsis benchmarks, valuation hooks, and transition interfaces for MIMIC-III.",
   "author": {
     "name": "Theta Clinical Team"

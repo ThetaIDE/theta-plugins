@@ -2,7 +2,22 @@
   "id": "dehb",
   "name": "DEHB",
   "kind": "tuner",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "references": [
+    {
+      "title": "DEHB: Evolutionary Hyperband for Scalable, Robust and Efficient Hyperparameter Optimization",
+      "authors": [
+        "Noor Awad",
+        "Neeratyoy Mallik",
+        "Frank Hutter"
+      ],
+      "venue": "International Joint Conference on Artificial Intelligence (IJCAI)",
+      "year": 2021,
+      "doi": "10.24963/ijcai.2021/296",
+      "pdf": "https://www.ijcai.org/proceedings/2021/0296.pdf",
+      "abstract": "Modern machine learning algorithms crucially rely on several design decisions to achieve strong performance, making the problem of Hyperparameter Optimization (HPO) more important than ever. Here, we combine the advantages of the popular bandit-based HPO method Hyperband (HB) and the evolutionary search approach of Differential Evolution (DE) to yield a new HPO method which we call DEHB. Comprehensive results on a very broad range of HPO problems, as well as a wide range of tabular benchmarks from neural architecture search, demonstrate that DEHB achieves strong performance far more robustly than all previous HPO methods we are aware of, especially for high-dimensional problems with discrete input dimensions. For example, DEHB is up to 1000x faster than random search. It is also efficient in computational time, conceptually simple and easy to implement, positioning it well to become a new default HPO method."
+    }
+  ],
   "description": "Local differential evolution Hyperband for Theta transition-budget runners.",
   "storage_version": 3,
   "api_version": 1,
@@ -69,6 +84,6 @@
     "hydra_sweeper": "component.py:Sweeper"
   },
   "compatibility": {
-    "sdk": ">=3.5,<4"
+    "sdk": ">=3.11,<4"
   }
 }
