@@ -1489,7 +1489,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     with pytest.raises(tools.ToolError, match="already uses"):
         bridge.launch("g/cartpole")
 
-    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.7 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.12 PluginContext
     assert bridge_module.host_window(SimpleNamespace(window=window)) is window
 
 

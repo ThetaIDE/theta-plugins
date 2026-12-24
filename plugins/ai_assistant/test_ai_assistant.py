@@ -1875,7 +1875,7 @@ def test_bridge_uses_the_window_workspace_not_the_ide_data_folder(tmp_path):
     (config / "agent" / "sb3").mkdir(parents=True)
     (config / "agent" / "sb3" / "ppo.yaml").write_text("lr: 0.0003\n")
     (config / "config.yaml").write_text("seed: 1\n")
-    window = SimpleNamespace(workspace_paths=SimpleNamespace(root=tmp_path, config=config))
+    window = SimpleNamespace(workspace_paths=SimpleNamespace(root=tmp_path, config_trees=(("", config),)))
     context = SimpleNamespace(window=window, get_workspace_dir=lambda: tmp_path / ".thetaide")
     bridge = WindowBridge(window, workspace_root(context))
     for path in (
@@ -3988,7 +3988,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     with pytest.raises(tools.ToolError, match="already uses"):
         bridge.launch("g/cartpole")
 
-    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.7 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.12 PluginContext
     assert bridge_module.host_window(SimpleNamespace(window=window)) is window
 
 

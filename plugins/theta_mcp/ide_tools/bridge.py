@@ -154,7 +154,7 @@ def ide_feature(owner: Any, name: str, what: str) -> Any:
 
 
 def host_window(context: Any) -> Any:
-    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.11). Test doubles
+    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.12). Test doubles
     name it `window`."""
     session = getattr(context, "ide_session", None)
     return session() if callable(session) else getattr(context, "window", None)
@@ -352,7 +352,7 @@ class WindowBridge:
     def _config_trees(self) -> tuple[tuple[str, Path], ...]:
         """Where the workspace's config files live, as (selector prefix, folder) pairs. Since workspace layout 3
         a selector `experiment/a/b.yaml` is `experiments/a/b.yaml` and any other selector a file under
-        `shared/profiles`; earlier hosts kept every group in one folder."""
+        `shared/profiles`."""
         paths = getattr(self.window, "workspace_paths", None)
         if paths is None:
             try:  # a window-less test double: the workspace's own config folders
@@ -360,10 +360,7 @@ class WindowBridge:
             except ImportError:  # outside ThetaIDE
                 return (("experiment/", self.workspace / "experiments"), ("", self.workspace / "shared" / "profiles"))
             paths = WorkspacePaths(self.workspace)
-        trees = getattr(paths, "config_trees", None)
-        if trees is not None:
-            return tuple((prefix, Path(folder)) for prefix, folder in trees)
-        return (("", Path(paths.config)),)
+        return tuple((prefix, Path(folder)) for prefix, folder in paths.config_trees)
 
     def _config_file(self, selector: str) -> Path:
         """The workspace file of config `selector` (group/name.yaml), whether or not it exists."""
@@ -601,11 +598,7 @@ class WindowBridge:
         rel = self._config_selector(resolved)
         if not resolved.is_file() or rel is None:
             raise ToolError(f"{path} is not an experiment config. Call list_experiments for valid paths.")
-        # The window selects a config through its tree's handler; ThetaIDE's daemon before 3.11 named it differently.
-        select = getattr(self.window, "on_config_file_selected", None) or getattr(self.window, "on_config_file_opened", None)
-        if select is None:
-            ide_feature(self.window, "on_config_file_selected", "select experiments")
-        select(resolved, rel)
+        ide_feature(self.window, "on_config_file_selected", "select experiments")(resolved, rel)
         return (
             f"Selected {rel}. The IDE validates it in the background; call launch_experiment once the user "
             "wants it run (it reports if validation has not finished)."
