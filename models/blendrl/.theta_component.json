@@ -2,7 +2,24 @@
   "id": "blendrl",
   "name": "BlendRL Neural-Symbolic Policy",
   "kind": "model",
-  "version": "1.4.2",
+  "version": "1.4.3",
+  "references": [
+    {
+      "title": "BlendRL: A Framework for Merging Symbolic and Neural Policy Learning",
+      "authors": [
+        "Hikaru Shindo",
+        "Quentin Delfosse",
+        "Devendra Singh Dhami",
+        "Kristian Kersting"
+      ],
+      "venue": "International Conference on Learning Representations (ICLR)",
+      "year": 2025,
+      "doi": "10.48550/arXiv.2410.11689",
+      "url": "https://arxiv.org/abs/2410.11689",
+      "pdf": "https://arxiv.org/pdf/2410.11689",
+      "abstract": "Humans can leverage both symbolic reasoning and intuitive reactions. In contrast, reinforcement learning policies are typically encoded in either opaque systems like neural networks or symbolic systems that rely on predefined symbols and rules. This disjointed approach severely limits the agents' capabilities, as they often lack either the flexible low-level reaction characteristic of neural agents or the interpretable reasoning of symbolic agents. To overcome this challenge, we introduce BlendRL, a neuro-symbolic RL framework that harmoniously integrates both paradigms within RL agents that use mixtures of both logic and neural policies. We empirically demonstrate that BlendRL agents outperform both neural and symbolic baselines in standard Atari environments, and showcase their robustness to environmental changes. Additionally, we analyze the interaction between neural and symbolic policies, illustrating how their hybrid use helps agents overcome each other's limitations."
+    }
+  ],
   "description": "Modular actor-critic architecture combining neural networks and symbolic reasoners with adaptive blending.",
   "author": {
     "name": "NeSyRL Contributors",
@@ -37,6 +54,7 @@
     "data/blendrl/cartpole_state.yaml"
   ],
   "compatibility": {
+    "sdk": ">=3.11,<4",
     "theta": ">=2.0.0"
   },
   "parameter_schema": {

@@ -1,3 +1,7 @@
+# 2.3.2
+
+Declares the papers the package is tied to (`references`). Requires a Theta host with SDK 3.11 or later.
+
 # 2.3.1
 
 - Declares `n_steps_per_epoch` for every algorithm and `dataset_sizes` as an experiment-level setting

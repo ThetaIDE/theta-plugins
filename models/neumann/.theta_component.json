@@ -2,7 +2,36 @@
   "id": "neumann",
   "name": "NEUMANN Neural Symbolic Reasoner",
   "kind": "model",
-  "version": "1.1.1",
+  "version": "1.1.2",
+  "references": [
+    {
+      "title": "Learning Differentiable Logic Programs for Abstract Visual Reasoning",
+      "authors": [
+        "Hikaru Shindo",
+        "Viktor Pfanschilling",
+        "Devendra Singh Dhami",
+        "Kristian Kersting"
+      ],
+      "venue": "Machine Learning",
+      "year": 2024,
+      "doi": "10.1007/s10994-024-06610-2",
+      "pdf": "https://arxiv.org/pdf/2307.00928",
+      "abstract": "Visual reasoning is essential for building intelligent agents that understand the world and perform problem-solving beyond perception. Differentiable forward reasoning has been developed to integrate reasoning with gradient-based machine learning paradigms. However, due to the memory intensity, most existing approaches do not bring the best of the expressivity of first-order logic, excluding a crucial ability to solve abstract visual reasoning , where agents need to perform reasoning by using analogies on abstract concepts in different scenarios. To overcome this problem, we propose NEUro-symbolic Message-pAssiNg reasoNer (NEUMANN) , which is a graph-based differentiable forward reasoner, passing messages in a memory-efficient manner and handling structured programs with functors. Moreover, we propose a computationally-efficient structure learning algorithm to perform explanatory program induction on complex visual scenes. To evaluate, in addition to conventional visual reasoning tasks, we propose a new task, visual reasoning behind-the-scenes , where agents need to learn abstract programs and then answer queries by imagining scenes that are not observed. We empirically demonstrate that NEUMANN solves visual reasoning tasks efficiently, outperforming neural, symbolic, and neuro-symbolic baselines."
+    },
+    {
+      "title": "Differentiable Inductive Logic Programming for Structured Examples",
+      "authors": [
+        "Hikaru Shindo",
+        "Masaaki Nishino",
+        "Akihiro Yamamoto"
+      ],
+      "venue": "AAAI Conference on Artificial Intelligence",
+      "year": 2021,
+      "doi": "10.1609/aaai.v35i6.16637",
+      "pdf": "https://arxiv.org/pdf/2103.01719",
+      "abstract": "The differentiable implementation of logic yields a seamless combination of symbolic reasoning and deep neural networks. Recent research, which has developed a differentiable framework to learn logic programs from examples, can even acquire reasonable solutions from noisy datasets. However, this framework severely limits expressions for solutions, e.g., no function symbols are allowed, and the shapes of clauses are fixed. As a result, the framework cannot deal with structured examples. Therefore we propose a new framework to learn logic programs from noisy and structured examples, including the following contributions. First, we propose an adaptive clause search method by looking through structured space, which is defined by the generality of the clauses, to yield an efficient search space for differentiable solvers. Second, we propose for ground atoms an enumeration algorithm, which determines a necessary and sufficient set of ground atoms to perform differentiable inference functions. Finally, we propose a new method to compose logic programs softly, enabling the system to deal with complex programs consisting of several clauses. Our experiments show that our new framework can learn logic programs from noisy and structured examples, such as sequences or trees. Our framework can be scaled to deal with complex programs that consist of several clauses with function symbols."
+    }
+  ],
   "description": "Neuro-symbolic message passing reasoner over logic graphs.",
   "author": {
     "name": "Hikaru Shindo"
@@ -12,6 +41,7 @@
     "model/neumann.yaml"
   ],
   "compatibility": {
+    "sdk": ">=3.11,<4",
     "theta": ">=2.0.0"
   },
   "parameter_schema": {

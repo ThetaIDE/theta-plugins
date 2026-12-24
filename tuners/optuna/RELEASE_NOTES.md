@@ -1,3 +1,7 @@
+# 1.3.2
+
+Declares the papers the package is tied to (`references`). Requires a Theta host with SDK 3.11 or later.
+
 # 1.3.1
 
 Resuming a study no longer replays its first suggestions. A seeded sampler is rebuilt

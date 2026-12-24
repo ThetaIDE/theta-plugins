@@ -2,7 +2,49 @@
   "id": "robotics-mujoco",
   "name": "Gymnasium MuJoCo Robotics",
   "kind": "env",
-  "version": "1.2.0",
+  "version": "1.2.1",
+  "references": [
+    {
+      "title": "MuJoCo: A physics engine for model-based control",
+      "authors": [
+        "Emanuel Todorov",
+        "Tom Erez",
+        "Yuval Tassa"
+      ],
+      "venue": "IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)",
+      "year": 2012,
+      "doi": "10.1109/IROS.2012.6386109",
+      "pdf": "https://roboti.us/lab/papers/TodorovIROS12.pdf",
+      "abstract": "We describe a new physics engine tailored to model-based control. Multi-joint dynamics are represented in generalized coordinates and computed via recursive algorithms. Contact responses are computed via efficient new algorithms we have developed, based on the modern velocity-stepping approach which avoids the difficulties with spring-dampers. Models are specified using either a high-level C++ API or an intuitive XML file format. A built-in compiler transforms the user model into an optimized data structure used for runtime computation. The engine can compute both forward and inverse dynamics. The latter are well-defined even in the presence of contacts and equality constraints. The model can include tendon wrapping as well as actuator activation states (e.g. pneumatic cylinders or muscles). To facilitate optimal control applications and in particular sampling and finite differencing, the dynamics can be evaluated for different states and controls in parallel. Around 400,000 dynamics evaluations per second are possible on a 12-core machine, for a 3D homanoid with 18 dofs and 6 active contacts. We have already used the engine in a number of control applications. It will soon be made publicly available."
+    },
+    {
+      "title": "Gymnasium: A Standard Interface for Reinforcement Learning Environments",
+      "authors": [
+        "Mark Towers",
+        "Ariel Kwiatkowski",
+        "Jordan Terry",
+        "John U. Balis",
+        "Gianluca De Cola",
+        "Tristan Deleu",
+        "Manuel Goulão",
+        "Andreas Kallinteris",
+        "Markus Krimmel",
+        "Arjun KG",
+        "Rodrigo Perez-Vicente",
+        "Andrea Pierré",
+        "Sander Schulhoff",
+        "Jun Jet Tai",
+        "Hannah Tan",
+        "Omar G. Younis"
+      ],
+      "venue": "Advances in Neural Information Processing Systems (NeurIPS)",
+      "year": 2025,
+      "doi": "10.52202/085713-4916",
+      "url": "https://arxiv.org/abs/2407.17032",
+      "pdf": "https://arxiv.org/pdf/2407.17032",
+      "abstract": "Reinforcement Learning (RL) is a continuously growing field that has the potential to revolutionize many areas of artificial intelligence. However, despite its promise, RL research is often hindered by the lack of standardization in environment and algorithm implementations. This makes it difficult for researchers to compare and build upon each other's work, slowing down progress in the field. Gymnasium is an open-source library that provides a standard API for RL environments, aiming to tackle this issue. Gymnasium's main feature is a set of abstractions that allow for wide interoperability between environments and training algorithms, making it easier for researchers to develop and test RL algorithms. In addition, Gymnasium provides a collection of easy-to-use environments, tools for easily customizing environments, and tools to ensure the reproducibility and robustness of RL research. Through this unified framework, Gymnasium significantly streamlines the process of developing and testing RL algorithms, enabling researchers to focus more on innovation and less on implementation details. By providing a standardized platform for RL research, Gymnasium helps to drive forward the field of reinforcement learning and unlock its full potential. Gymnasium is available online at https://github.com/Farama-Foundation/Gymnasium"
+    }
+  ],
   "description": "Continuous-control robotics benchmarks from Gymnasium MuJoCo: Ant, HalfCheetah, Hopper, Walker2d, and Humanoid.",
   "author": {
     "name": "Theta-IDE Team"
@@ -21,6 +63,7 @@
     "components": []
   },
   "compatibility": {
+    "sdk": ">=3.11,<4",
     "theta": ">=2.0.0"
   },
   "parameter_schema": {

@@ -2,7 +2,89 @@
   "id": "d3rlpy-suite",
   "name": "d3rlpy Offline RL Suite",
   "kind": "method",
-  "version": "2.3.1",
+  "version": "2.3.2",
+  "references": [
+    {
+      "title": "d3rlpy: An Offline Deep Reinforcement Learning Library",
+      "authors": [
+        "Takuma Seno",
+        "Michita Imai"
+      ],
+      "venue": "Journal of Machine Learning Research",
+      "year": 2022,
+      "doi": "10.48550/arXiv.2111.03788",
+      "url": "https://jmlr.org/papers/v23/22-0017.html",
+      "pdf": "https://jmlr.org/papers/volume23/22-0017/22-0017.pdf",
+      "abstract": "In this paper, we introduce d3rlpy, an open-sourced offline deep reinforcement learning (RL) library for Python. d3rlpy supports a set of offline deep RL algorithms as well as off-policy online algorithms via a fully documented plug-and-play API. To address a reproducibility issue, we conduct a large-scale benchmark with D4RL and Atari 2600 dataset to ensure implementation quality and provide experimental scripts and full tables of results. The d3rlpy source code can be found on GitHub: https://github.com/takuseno/d3rlpy."
+    },
+    {
+      "title": "Conservative Q-Learning for Offline Reinforcement Learning",
+      "authors": [
+        "Aviral Kumar",
+        "Aurick Zhou",
+        "George Tucker",
+        "Sergey Levine"
+      ],
+      "venue": "Advances in Neural Information Processing Systems (NeurIPS)",
+      "year": 2020,
+      "doi": "10.48550/arXiv.2006.04779",
+      "url": "https://arxiv.org/abs/2006.04779",
+      "pdf": "https://arxiv.org/pdf/2006.04779",
+      "abstract": "Effectively leveraging large, previously collected datasets in reinforcement learning (RL) is a key challenge for large-scale real-world applications. Offline RL algorithms promise to learn effective policies from previously-collected, static datasets without further interaction. However, in practice, offline RL presents a major challenge, and standard off-policy RL methods can fail due to overestimation of values induced by the distributional shift between the dataset and the learned policy, especially when training on complex and multi-modal data distributions. In this paper, we propose conservative Q-learning (CQL), which aims to address these limitations by learning a conservative Q-function such that the expected value of a policy under this Q-function lower-bounds its true value. We theoretically show that CQL produces a lower bound on the value of the current policy and that it can be incorporated into a policy learning procedure with theoretical improvement guarantees. In practice, CQL augments the standard Bellman error objective with a simple Q-value regularizer which is straightforward to implement on top of existing deep Q-learning and actor-critic implementations. On both discrete and continuous control domains, we show that CQL substantially outperforms existing offline RL methods, often learning policies that attain 2-5 times higher final return, especially when learning from complex and multi-modal data distributions.",
+      "capabilities": [
+        "d3rlpy/cql",
+        "d3rlpy/cql_sac"
+      ]
+    },
+    {
+      "title": "Offline Reinforcement Learning with Implicit Q-Learning",
+      "authors": [
+        "Ilya Kostrikov",
+        "Ashvin Nair",
+        "Sergey Levine"
+      ],
+      "venue": "International Conference on Learning Representations (ICLR)",
+      "year": 2022,
+      "doi": "10.48550/arXiv.2110.06169",
+      "url": "https://arxiv.org/abs/2110.06169",
+      "pdf": "https://arxiv.org/pdf/2110.06169",
+      "abstract": "Offline reinforcement learning requires reconciling two conflicting aims: learning a policy that improves over the behavior policy that collected the dataset, while at the same time minimizing the deviation from the behavior policy so as to avoid errors due to distributional shift. This trade-off is critical, because most current offline reinforcement learning methods need to query the value of unseen actions during training to improve the policy, and therefore need to either constrain these actions to be in-distribution, or else regularize their values. We propose an offline RL method that never needs to evaluate actions outside of the dataset, but still enables the learned policy to improve substantially over the best behavior in the data through generalization. The main insight in our work is that, instead of evaluating unseen actions from the latest policy, we can approximate the policy improvement step implicitly by treating the state value function as a random variable, with randomness determined by the action (while still integrating over the dynamics to avoid excessive optimism), and then taking a state conditional upper expectile of this random variable to estimate the value of the best actions in that state. This leverages the generalization capacity of the function approximator to estimate the value of the best available action at a given state without ever directly querying a Q-function with this unseen action. Our algorithm alternates between fitting this upper expectile value function and backing it up into a Q-function. Then, we extract the policy via advantage-weighted behavioral cloning. We dub our method implicit Q-learning (IQL). IQL demonstrates the state-of-the-art performance on D4RL, a standard benchmark for offline reinforcement learning. We also demonstrate that IQL achieves strong performance fine-tuning using online interaction after offline initialization.",
+      "capabilities": [
+        "d3rlpy/iql"
+      ]
+    },
+    {
+      "title": "A Minimalist Approach to Offline Reinforcement Learning",
+      "authors": [
+        "Scott Fujimoto",
+        "Shixiang Shane Gu"
+      ],
+      "venue": "Advances in Neural Information Processing Systems (NeurIPS)",
+      "year": 2021,
+      "doi": "10.48550/arXiv.2106.06860",
+      "url": "https://arxiv.org/abs/2106.06860",
+      "pdf": "https://arxiv.org/pdf/2106.06860",
+      "abstract": "Offline reinforcement learning (RL) defines the task of learning from a fixed batch of data. Due to errors in value estimation from out-of-distribution actions, most offline RL algorithms take the approach of constraining or regularizing the policy with the actions contained in the dataset. Built on pre-existing RL algorithms, modifications to make an RL algorithm work offline comes at the cost of additional complexity. Offline RL algorithms introduce new hyperparameters and often leverage secondary components such as generative models, while adjusting the underlying RL algorithm. In this paper we aim to make a deep RL algorithm work while making minimal changes. We find that we can match the performance of state-of-the-art offline RL algorithms by simply adding a behavior cloning term to the policy update of an online RL algorithm and normalizing the data. The resulting algorithm is a simple to implement and tune baseline, while more than halving the overall run time by removing the additional computational overhead of previous methods.",
+      "capabilities": [
+        "d3rlpy/td3_bc"
+      ]
+    },
+    {
+      "title": "Soft Actor-Critic for Discrete Action Settings",
+      "authors": [
+        "Petros Christodoulou"
+      ],
+      "venue": "arXiv",
+      "year": 2019,
+      "doi": "10.48550/arXiv.1910.07207",
+      "url": "https://arxiv.org/abs/1910.07207",
+      "pdf": "https://arxiv.org/pdf/1910.07207",
+      "abstract": "Soft Actor-Critic is a state-of-the-art reinforcement learning algorithm for continuous action settings that is not applicable to discrete action settings. Many important settings involve discrete actions, however, and so here we derive an alternative version of the Soft Actor-Critic algorithm that is applicable to discrete action settings. We then show that, even without any hyperparameter tuning, it is competitive with the tuned model-free state-of-the-art on a selection of games from the Atari suite.",
+      "capabilities": [
+        "d3rlpy/cql_sac"
+      ]
+    }
+  ],
   "description": "Offline RL algorithms (CQL, IQL, TD3+BC, BC) powered by d3rlpy, with Theta models as CQL critics and as the policy of discrete CQL-SAC.",
   "author": "Takuma Seno & d3rlpy Contributors",
   "tags": [
@@ -17,7 +99,7 @@
   "storage_version": 3,
   "api_version": 1,
   "compatibility": {
-    "sdk": ">=3.7,<4"
+    "sdk": ">=3.11,<4"
   },
   "dependencies": {
     "pip": [

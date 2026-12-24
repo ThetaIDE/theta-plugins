@@ -2,7 +2,32 @@
   "id": "pbt",
   "name": "Population-Based Training",
   "kind": "tuner",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "references": [
+    {
+      "title": "Population Based Training of Neural Networks",
+      "authors": [
+        "Max Jaderberg",
+        "Valentin Dalibard",
+        "Simon Osindero",
+        "Wojciech M. Czarnecki",
+        "Jeff Donahue",
+        "Ali Razavi",
+        "Oriol Vinyals",
+        "Tim Green",
+        "Iain Dunning",
+        "Karen Simonyan",
+        "Chrisantha Fernando",
+        "Koray Kavukcuoglu"
+      ],
+      "venue": "arXiv",
+      "year": 2017,
+      "doi": "10.48550/arXiv.1711.09846",
+      "url": "https://arxiv.org/abs/1711.09846",
+      "pdf": "https://arxiv.org/pdf/1711.09846",
+      "abstract": "Neural networks dominate the modern machine learning landscape, but their training and success still suffer from sensitivity to empirical choices of hyperparameters such as model architecture, loss function, and optimisation algorithm. In this work we present Population Based Training (PBT), a simple asynchronous optimisation algorithm which effectively utilises a fixed computational budget to jointly optimise a population of models and their hyperparameters to maximise performance. Importantly, PBT discovers a schedule of hyperparameter settings rather than following the generally sub-optimal strategy of trying to find a single fixed set to use for the whole course of training. With just a small modification to a typical distributed hyperparameter training framework, our method allows robust and reliable training of models. We demonstrate the effectiveness of PBT on deep reinforcement learning problems, showing faster wall-clock convergence and higher final performance of agents by optimising over a suite of hyperparameters. In addition, we show the same method can be applied to supervised learning for machine translation, where PBT is used to maximise the BLEU score directly, and also to training of Generative Adversarial Networks to maximise the Inception score of generated images. In all cases PBT results in the automatic discovery of hyperparameter schedules and model selection which results in stable training and better final performance."
+    }
+  ],
   "description": "Local synchronous population-based training for compatible Theta runners.",
   "storage_version": 3,
   "api_version": 1,
@@ -57,6 +82,6 @@
     "hydra_sweeper": "component.py:Sweeper"
   },
   "compatibility": {
-    "sdk": ">=3.5,<4"
+    "sdk": ">=3.11,<4"
   }
 }

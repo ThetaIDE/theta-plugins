@@ -1,3 +1,7 @@
+# 1.4.3
+
+Declares the papers the package is tied to (`references`). Requires a Theta host with SDK 3.11 or later.
+
 # BlendRL 1.4.2
 
 - Submodels are named only by `name`, as the config language says: the default profile's symbolic module is `symbolic: {name: nsfr}`. `type` and `architecture` on `symbolic`, `neural` and `blender_model` no longer name a model; rename them to `name`.

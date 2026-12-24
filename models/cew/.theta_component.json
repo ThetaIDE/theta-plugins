@@ -2,7 +2,26 @@
   "id": "cew",
   "name": "Clinical Expert Weighting (CEW)",
   "kind": "model",
-  "version": "1.1.1",
+  "version": "1.1.2",
+  "compatibility": {
+    "sdk": ">=3.11,<4"
+  },
+  "references": [
+    {
+      "title": "A Self-Organizing Neuro-Fuzzy Q-Network: Systematic Design with Offline Hybrid Learning",
+      "authors": [
+        "John Wesley Hostetter",
+        "Mark Abdelshiheed",
+        "Tiffany Barnes",
+        "Min Chi"
+      ],
+      "venue": "International Conference on Autonomous Agents and Multiagent Systems (AAMAS)",
+      "year": 2023,
+      "doi": "10.65109/kgvp4958",
+      "pdf": "https://www.southampton.ac.uk/~eg/AAMAS2023/pdfs/p1248.pdf",
+      "abstract": "In this paper, we propose a systematic design process for automatically generating self-organizing neuro-fuzzy Q-networks by leveraging unsupervised learning and an offline, model-free fuzzy reinforcement learning algorithm called Fuzzy Conservative Q-learning (FCQL). Our FCQL offers more effective and interpretable policies than deep neural networks, facilitating human-in-the-loop design and explainability. The effectiveness of FCQL is empirically demonstrated in Cart Pole and in an Intelligent Tutoring System that teaches probability principles to real humans."
+    }
+  ],
   "installed_from": "https://raw.githubusercontent.com/CameronEgb/theta-hub/main/packages/cew-1.0.0.zip",
   "sha256": "3db5d37219a88e614ff52a8a6cbd5bcee4fa956462311f5325ca6d4e43397043",
   "config_path": "model/cew.yaml",

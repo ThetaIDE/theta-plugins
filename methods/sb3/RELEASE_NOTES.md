@@ -1,3 +1,7 @@
+# 3.1.1
+
+Declares the papers the package is tied to (`references`). Requires a Theta host with SDK 3.11 or later.
+
 # 3.1.0
 
 - Declares `parallel_eval` as an experiment-level setting of its algorithms. Theta's core no longer
