@@ -157,8 +157,9 @@ class HubAccess:
         result = f"Installed {component.name} {version or component.version}."
         try:
             config = self.on_gui(lambda: client.local_components.installed_config(component, client.installer))
-            relative = config.relative_to(client.workspace_dir / "in" / "config").as_posix()
-            result += f" Its config is {relative}; read it before referencing it in an experiment."
+            paths = getattr(self.window, "workspace_paths", None)
+            selector = paths.config_selector(config) if hasattr(paths, "config_selector") else None
+            result += f" Its config is {selector or config.name}; read it before referencing it in an experiment."
         except Exception:
             pass
         return result

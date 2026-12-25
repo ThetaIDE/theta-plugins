@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -23,6 +24,8 @@ MAX_LINES = 10  # lines per panel (runs x methods)
 MAX_FIGURES_LISTED = 60
 
 Series = tuple[Sequence[Any], Sequence[Any]]
+# A run launched with several seeds names each seed's metrics "<method> · seed <n>: <metric>".
+SEED_PREFIX = re.compile(r"^(?P<who>[^:/]+ · seed [^:\s]+): (?P<base>.+)$")
 
 
 class PlotError(Exception):
@@ -84,7 +87,11 @@ def _points(steps: Sequence[Any], values: Sequence[Any], smooth: int) -> tuple[l
 
 
 def split_metric(name: str) -> tuple[str, str]:
-    """("ppo", "train/reward") for a run with several methods ("ppo:train/reward"), else ("", name)."""
+    """("ppo", "train/reward") for a run with several methods ("ppo:train/reward"); ("ppo · seed 1",
+    "train/reward") for one seed of a run with several ("ppo · seed 1: train/reward"); else ("", name)."""
+    seeded = SEED_PREFIX.match(name)
+    if seeded:
+        return seeded["who"], seeded["base"]
     method, sep, base = name.partition(":")
     if sep and method and base and "/" not in method and " " not in method:
         return method, base
@@ -110,12 +117,13 @@ def matching_metrics(runs: Mapping[str, Mapping[str, Series]], wanted: Sequence[
     return chosen
 
 
-def group_panels(names: Sequence[str]) -> dict[str, list[str]]:
-    """One panel per metric, whatever method logged it: {"train/reward": ["ppo:train/reward", ...]}."""
+def group_panels(names: Sequence[str], limit: int | None = MAX_PANELS) -> dict[str, list[str]]:
+    """One panel per metric, whatever method or seed logged it: {"train/reward": ["ppo:train/reward", ...]}.
+    At most `limit` panels (None: all of them)."""
     panels: dict[str, list[str]] = {}
     for name in names:
         panels.setdefault(split_metric(name)[1], []).append(name)
-    return dict(list(panels.items())[:MAX_PANELS])
+    return dict(list(panels.items())[:limit])
 
 
 def plot_metrics(
@@ -126,11 +134,13 @@ def plot_metrics(
     title: str = "",
     smooth: int = 0,
     log_y: bool = False,
+    labels: Mapping[str, str] | None = None,
 ) -> tuple[Path, dict[str, list[str]]]:
     """Draw one panel per metric, with a line per run and per method; save a PNG under out_dir.
 
     Runs with several methods log "<method>:<metric>"; those are drawn on the same panel so the methods
-    can be compared. Returns (path, {panel title: the metric names drawn on it})."""
+    can be compared; so are the seeds of a run with several. Each run keeps one colour (named by its entry in
+    `labels`, else its id) and its methods or seeds get their own line styles. Returns (path, {panel title: the metric names drawn on it})."""
     panels = group_panels(matching_metrics(runs, metrics))
     if not panels:
         available = sorted({n for s in runs.values() for n in s})
@@ -148,16 +158,24 @@ def plot_metrics(
     figure = Figure(figsize=(4.8, 2.7 * len(panels) + (0.3 if title else 0)), dpi=200, layout="constrained")
     FigureCanvasAgg(figure)
     run_ids = list(runs)[:MAX_RUNS]
+    colors = [f"C{i}" for i in range(len(run_ids))]
+    styles = ["-", "--", ":", "-."]
     for index, (panel, names) in enumerate(panels.items()):
         axes = figure.add_subplot(len(panels), 1, index + 1)
         lines = [(run_id, name) for run_id in run_ids for name in names if name in runs[run_id]][:MAX_LINES]
+        per_run: dict[str, int] = {}
         for run_id, name in lines:
             xs, ys = _points(*runs[run_id][name], smooth)
             if not xs:
                 continue
+            nth = per_run[run_id] = per_run.get(run_id, -1) + 1
             method = split_metric(name)[0]
-            label = " · ".join(filter(None, [run_id if len(run_ids) > 1 else "", method])) or run_id
-            axes.plot(xs, ys, label=label, linewidth=1.4)
+            shown = (labels or {}).get(run_id) or run_id
+            label = " · ".join(filter(None, [shown if len(run_ids) > 1 else "", method])) or shown
+            axes.plot(
+                xs, ys, label=label, linewidth=1.4,
+                color=colors[run_ids.index(run_id)], linestyle=styles[nth % len(styles)],
+            )
         if not (title and len(panels) == 1):  # a single panel under a chart title needs no second title
             axes.set_title(panel, fontsize=10)
         axes.set_xlabel("step", fontsize=8)

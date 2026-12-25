@@ -8,10 +8,16 @@ ThetaIDE's environment, which every terminal opened afterwards inherits, and .mc
 
 Claude Code reads a project's .mcp.json and expands ${VAR:-default}. The defaults keep the file valid outside
 ThetaIDE, where the server is simply unreachable. The file holds no secret, so it is safe to commit.
+
+Programs started outside ThetaIDE's terminals (ThetaIDE's TUI) find a running server through a file in the user's
+config folder, servers/<id>.json, readable by the user only, naming the workspace, address, token and process. It
+is removed when the server stops. Such a program can also start ThetaIDE with THETA_MCP_AUTOSTART=1 to have the
+server started for that session.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -25,6 +31,8 @@ SERVER_NAME = "thetaide"
 URL_VAR = "THETA_MCP_URL"
 TOKEN_VAR = "THETA_MCP_TOKEN"
 CONFIG_FILE = ".mcp.json"
+AUTOSTART_VAR = "THETA_MCP_AUTOSTART"
+RUNNING_DIR = "servers"
 # Where ${VAR:-default} points when ThetaIDE is not running: port 9 (discard) refuses at once.
 UNREACHABLE_URL = "http://127.0.0.1:9/mcp"
 
@@ -135,3 +143,68 @@ def write_project_config(workspace: Path) -> str:
     except OSError as exc:
         return f"{CONFIG_FILE} could not be written: {exc}"
     return f"{'Updated' if existed else 'Added'} ThetaIDE in {path.name}."
+
+
+def take_autostart(environ: MutableMapping[str, str] | None = None) -> bool:
+    """Whether ThetaIDE was started with THETA_MCP_AUTOSTART=1. The variable is removed, so terminals and runs
+    started from this session do not inherit it."""
+    env = os.environ if environ is None else environ
+    return env.pop(AUTOSTART_VAR, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def running_file(folder: Path, workspace: Path) -> Path:
+    """Where a running server for `workspace` is announced: one file per workspace."""
+    key = hashlib.sha256(str(Path(workspace).resolve()).encode("utf-8")).hexdigest()[:16]
+    return folder / RUNNING_DIR / f"{key}.json"
+
+
+def announce(folder: Path, workspace: Path, url: str, token: str, **extra: Any) -> Path:
+    """Tell programs outside ThetaIDE where this workspace's server is. The file is private: it holds the token
+    (and, for the daemon, the approver token). `extra` adds fields such as kind="daemon"."""
+    path = running_file(folder, workspace)
+    record = {
+        "workspace": str(Path(workspace).resolve()),
+        "url": url,
+        "token": token,
+        "pid": os.getpid(),
+        "activity": url.rstrip("/") + "/activity",
+        "kind": "window",
+        **extra,
+    }
+    atomic_write(path, json.dumps(record, indent=2) + "\n", private=True)
+    return path
+
+
+def withdraw(folder: Path, workspace: Path) -> None:
+    """Remove this process's announcement; another ThetaIDE's for the same workspace is left alone."""
+    path = running_file(folder, workspace)
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+            path.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def pid_alive(pid: Any) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # someone else's process
+    except OSError:
+        return False
+    return True
+
+
+def running_server(folder: Path, workspace: Path) -> dict[str, Any] | None:
+    """The live server another process announced for `workspace`, or None (none, stale, or this process's own)."""
+    try:
+        record = json.loads(running_file(folder, workspace).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("pid") == os.getpid() or not pid_alive(record.get("pid")):
+        return None
+    return record
