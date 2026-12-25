@@ -42,9 +42,10 @@ def validate_all(records):
     from src.app.core.provider_catalog import kind_name, ProviderCatalog
     from src.app.workspace import WorkspacePaths
     import tempfile
-    # Bundled providers are dependencies, never hidden/replaced by archive ordering.
+    # Bundled providers are dependencies, never hidden/replaced by archive ordering. The store is empty:
+    # packages installed in the application are copies of these sources, not other owners of their IDs.
     with tempfile.TemporaryDirectory(prefix='theta-build-validation-') as temp:
-        catalog = ProviderCatalog(WorkspacePaths(Path(temp)))
+        catalog = ProviderCatalog(WorkspacePaths(Path(temp), store=Path(temp) / 'store'))
     owners = {p.id: p.manifest for p in catalog.packages}
     selectors = {(c.kind, s.casefold()): p.id for p in catalog.packages for c in p.capabilities for s in (c.id, *c.aliases)}
     # Packages reach the host only through the Theta SDK (src.app.api), other packages only through
