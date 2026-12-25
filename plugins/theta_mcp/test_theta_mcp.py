@@ -1136,7 +1136,7 @@ def test_the_tools_work_over_a_headless_session(tmp_path):
     from src.app.workspace import WorkspacePaths
 
     workspace = tmp_path / "ws"
-    folder = WorkspacePaths(workspace).config_location("experiment/g")  # experiments/g since workspace layout 3
+    folder = WorkspacePaths(workspace).config_location("experiment/g")
     folder.mkdir(parents=True)
     (folder / "cartpole.yaml").write_text("experiment_id: cartpole\n", encoding="utf-8")
     session = HeadlessSession(workspace, tmp_path / ".thetaide", jobs=Jobs(), backend=Backend(),
@@ -1472,7 +1472,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
     window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
     bridge = bridge_module.WindowBridge(window, tmp_path)
-    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
+    bridge._config_trees = lambda: (("", config),)  # one config folder
     run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
 
     def accepted(*, start, extra_overrides, label, strict, done=None):
@@ -1489,7 +1489,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     with pytest.raises(tools.ToolError, match="already uses"):
         bridge.launch("g/cartpole")
 
-    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.12 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.15 PluginContext
     assert bridge_module.host_window(SimpleNamespace(window=window)) is window
 
 
@@ -1509,19 +1509,18 @@ def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_pa
                                                  "ppo:eval/reward": ([0, 1], [0.0, 2.0])}
 
 
-def test_configs_follow_workspace_layout_3(tmp_path):
-    """Experiments live in experiments/, every other group in shared/profiles/; selectors are unchanged."""
+def test_configs_follow_the_workspace_layout(tmp_path):
+    """Experiments and workflows live in experiments/, every other group in overrides/configs/."""
     pytest.importorskip("src.app.workspace")
     from src.app.workspace import WorkspacePaths
 
     from plugins.theta_mcp.ide_tools.bridge import WindowBridge
 
     paths = WorkspacePaths(tmp_path)
-    if not hasattr(paths, "config_trees"):
-        pytest.skip("this ThetaIDE predates workspace layout 3")
     experiment = paths.config_location("experiment/g/cartpole.yaml")
     model = paths.config_location("model/basics/dnn.yaml")
-    for file in (experiment, model, paths.config_location("experiment/g/_base.yaml")):
+    workflow = paths.config_location("workflow/g/chain.yaml")
+    for file in (experiment, model, workflow, paths.config_location("experiment/g/_base.yaml")):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("seed: 1\n", encoding="utf-8")
     selected = []
@@ -1532,7 +1531,9 @@ def test_configs_follow_workspace_layout_3(tmp_path):
     assert bridge.config_files() == {
         "experiment": ["experiment/g/_base.yaml", "experiment/g/cartpole.yaml"],
         "model": ["model/basics/dnn.yaml"],
+        "workflow": ["workflow/g/chain.yaml"],
     }
+    assert bridge._resolve("workflow/g/chain.yaml") == workflow.resolve()
     assert bridge._resolve("experiment/g/cartpole.yaml") == experiment.resolve()
     assert bridge._resolve("model/basics/dnn.yaml") == model.resolve()
     assert bridge._resolve(experiment.relative_to(tmp_path).as_posix()) == experiment.resolve()  # the real path

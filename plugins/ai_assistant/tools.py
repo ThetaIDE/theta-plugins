@@ -121,7 +121,7 @@ class IDEBridge(Protocol):
     figures_dir: Path
 
     def run_figures(self, run_id: str) -> list[dict[str, Any]]:
-        """Image files a run produced (its results folder and results/plots), newest first."""
+        """Image files a run produced (its results folder and its plots), newest first."""
         ...
 
     def figure_path(self, path: str) -> Path:
@@ -701,7 +701,7 @@ def build_ide_tools(bridge: IDEBridge) -> ToolRegistry:
         Tool(
             "write_file",
             "Create a workspace file, or replace one entirely. Paths starting with a config group "
-            "(experiment/, model/, env/, ...) are config files: experiments/ for experiment/, shared/profiles/ for the rest. The user sees a diff and must approve it. "
+            "(experiment/, model/, env/, ...) are config files: experiments/ for experiment/, experiments/workflows/ for workflow/, overrides/configs/ for the rest. The user sees a diff and must approve it. "
             "An experiment config is validated by the training pipeline right after it is written.",
             _schema(
                 {

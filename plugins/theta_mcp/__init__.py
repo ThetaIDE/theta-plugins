@@ -83,7 +83,7 @@ class ThetaMCPPlugin(Plugin):
         return ToolHost(
             window,
             self.workspace(),
-            data / "mcp" / "figures",  # the charts plot_metrics draws for agents
+            data / "plugins" / "theta_mcp" / "figures",  # the charts plot_metrics draws for agents
             status=lambda text: context.show_status_message(text, 6000),
         )
 

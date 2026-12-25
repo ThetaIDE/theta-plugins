@@ -91,7 +91,7 @@ class HeadlessServer:
         self.host = ToolHost(
             self.session,
             self.workspace,
-            self.data_dir / "mcp" / "figures",
+            self.data_dir / "plugins" / "theta_mcp" / "figures",
             status=self.log,
             approver=broker.request,
         )

@@ -83,12 +83,12 @@ def workspace_root(context: Any):
 
 
 def chats_folder(context: Any):
-    """<workspace>/.thetaide/assistant/chats: next to the IDE's other per-workspace state."""
+    """<workspace>/.thetaide/plugins/ai_assistant/chats: where a plugin keeps its files in a workspace."""
     from pathlib import Path
 
     paths = getattr(host_window(context), "workspace_paths", None)
     base = Path(paths.data_dir) if paths is not None else Path(context.get_data_dir())
-    return base / "assistant" / "chats"
+    return base / "plugins" / "ai_assistant" / "chats"
 
 
 def _escape_markdown(text: str) -> str:

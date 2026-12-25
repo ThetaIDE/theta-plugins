@@ -154,7 +154,7 @@ def ide_feature(owner: Any, name: str, what: str) -> Any:
 
 
 def host_window(context: Any) -> Any:
-    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.12). Test doubles
+    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.15). Test doubles
     name it `window`."""
     session = getattr(context, "ide_session", None)
     return session() if callable(session) else getattr(context, "window", None)
@@ -183,8 +183,8 @@ class WindowBridge:
         # points it at its worker; calls from outside agents never see it set.
         self.should_stop = lambda: False
         self.poll_seconds = 5.0  # how often wait_for_runs looks at run statuses
-        # Charts the assistant draws; the panel points this at <data dir>/assistant/figures.
-        self.figures_dir = self.workspace / ".thetaide" / "assistant" / "figures"
+        # Charts the assistant draws; each plugin points this at its own folder.
+        self.figures_dir = self.workspace / ".thetaide" / "plugins" / "figures"
 
     # ── Reading ─────────────────────────────────────────────────────────────
 
@@ -313,14 +313,17 @@ class WindowBridge:
             replicates[seed] = {"status": entry.get("status"), "metrics": metrics}
         return replicates
 
+    def _results(self) -> Path:
+        """The workspace's results folder, which the job runner's logs folder is in."""
+        return Path(self.window.jobs.logs_dir).parent
+
     def _manifest_entries(self, run: dict) -> tuple[Path, list[dict[str, Any]]]:
-        """<project>/results and the run's seeds as its newest execution manifest lists them (empty: none)."""
+        """The results folder and the run's seeds as its newest execution manifest lists them (empty: none)."""
         backend = run.get("backend") or {}
-        logs_dir = getattr(getattr(self.window, "jobs", None), "logs_dir", None)
         group, experiment_id = backend.get("group"), backend.get("experiment_id")
-        if not (logs_dir and group and experiment_id):
+        if not (group and experiment_id):
             return Path(), []
-        results = Path(logs_dir).parent  # <project>/results
+        results = self._results()
         root = results / "executions" / str(group) / str(experiment_id)
         try:
             manifests = sorted(root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime)
@@ -350,15 +353,17 @@ class WindowBridge:
         ]
 
     def _config_trees(self) -> tuple[tuple[str, Path], ...]:
-        """Where the workspace's config files live, as (selector prefix, folder) pairs. Since workspace layout 3
-        a selector `experiment/a/b.yaml` is `experiments/a/b.yaml` and any other selector a file under
-        `shared/profiles`."""
+        """Where the workspace's config files live, as (selector prefix, folder) pairs: `experiment/a/b.yaml` is
+        `experiments/a/b.yaml`, `workflow/a/b.yaml` is `experiments/workflows/a/b.yaml` and any other selector a
+        file under `overrides/configs`. A file belongs to the first folder that holds it."""
         paths = getattr(self.window, "workspace_paths", None)
         if paths is None:
             try:  # a window-less test double: the workspace's own config folders
                 from src.app.api.workspace import WorkspacePaths
             except ImportError:  # outside ThetaIDE
-                return (("experiment/", self.workspace / "experiments"), ("", self.workspace / "shared" / "profiles"))
+                experiments = self.workspace / "experiments"
+                return (("workflow/", experiments / "workflows"), ("experiment/", experiments),
+                        ("", self.workspace / "overrides" / "configs"))
             paths = WorkspacePaths(self.workspace)
         return tuple((prefix, Path(folder)) for prefix, folder in paths.config_trees)
 
@@ -391,7 +396,8 @@ class WindowBridge:
         return [
             "experiment/" + p.relative_to(folder).as_posix()
             for p in sorted(folder.rglob("*.y*ml"))
-            if not p.name.startswith("_") and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+            if self._config_selector(p) == "experiment/" + p.relative_to(folder).as_posix()  # not a workflow
+            and not p.name.startswith("_") and not any(part.startswith(".") for part in p.relative_to(folder).parts)
         ]
 
     def _resolve(self, path: str) -> Path:
@@ -429,6 +435,8 @@ class WindowBridge:
             for path in sorted(folder.rglob("*.y*ml")):
                 rel = Path(prefix + path.relative_to(folder).as_posix())
                 if any(part.startswith(".") for part in rel.parts) or rel.parts[0] == "hydra":
+                    continue
+                if self._config_selector(path) != rel.as_posix():  # an earlier folder holds it
                     continue
                 key = rel.parts[0] if len(rel.parts) > 1 else "(root)"
                 known.add(key)
@@ -506,8 +514,8 @@ class WindowBridge:
         folders = [f for f in [self._run_folder(run)] if f is not None]
         backend = run.get("backend") or {}
         if backend.get("group") and backend.get("experiment_id"):
-            # Plotters write to results/plots/<group>/<result id>; the result id starts with the experiment id.
-            plots = self.workspace / "results" / "plots" / str(backend["group"])
+            # Plotters write to <results>/plots/<group>/<result id>; the result id starts with the experiment id.
+            plots = self._results() / "plots" / str(backend["group"])
             if plots.is_dir():
                 folders += sorted(plots.glob(f"{backend['experiment_id']}*"))
         return find_images(folders, self.workspace)

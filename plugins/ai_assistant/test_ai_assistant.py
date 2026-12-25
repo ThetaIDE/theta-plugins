@@ -1412,7 +1412,7 @@ def test_hub_install_mounts_in_the_ide_and_its_tools_read_the_real_window(monkey
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    try:  # since workspace layout 3 a workspace has an identity, and installed packages live in the app's store
+    try:  # a workspace has an identity, and installed packages live in the app's store
         from src.app.workspace import create_identity
     except ImportError:
         create_identity = None
@@ -2747,7 +2747,7 @@ def test_window_bridge_finds_a_runs_images_and_shows_only_workspace_images(tmp_p
     (folder / "metrics.csv").write_text("step,loss\n")
     (plots / "curves.svg").write_text("<svg/>")
     run = {"id": "r1", "backend": {"group": "dnn", "experiment_id": "baseline"}}
-    window = SimpleNamespace(runs=[run], run_folder=lambda r: folder)
+    window = SimpleNamespace(jobs=SimpleNamespace(logs_dir=tmp_path / "results" / "logs"), runs=[run], run_folder=lambda r: folder)
     bridge = WindowBridge(window, tmp_path)
 
     found = sorted(f["path"] for f in bridge.run_figures("r1"))
@@ -2812,7 +2812,7 @@ def test_chat_shows_figures_inline_scaled_to_the_panel_and_deleting_the_chat_rem
         panel.resize(420, 700)
         panel.show()
         app.processEvents()
-        assert panel.bridge.figures_dir == tmp_path / ".thetaide" / "assistant" / "figures"
+        assert panel.bridge.figures_dir == tmp_path / ".thetaide" / "plugins" / "ai_assistant" / "figures"
         chart, _ = plot_metrics({"r1": FakeBridge().run_metrics("r1")}, [], panel.bridge.figures_dir)
         run_image = tmp_path / "results" / "run.png"
         run_image.parent.mkdir()
@@ -3830,7 +3830,7 @@ def _launch_window(tmp_path, **extra):
 
     window.on_config_file_selected = opened
     bridge = WindowBridge(window, tmp_path)
-    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
+    bridge._config_trees = lambda: (("", config),)  # one config folder
     return bridge, window, queued
 
 
@@ -3971,7 +3971,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
     window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
     bridge = bridge_module.WindowBridge(window, tmp_path)
-    bridge._config_trees = lambda: (("", config),)  # one config folder, as before layout 3
+    bridge._config_trees = lambda: (("", config),)  # one config folder
     run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
 
     def accepted(*, start, extra_overrides, label, strict, done=None):
@@ -3988,7 +3988,7 @@ def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, m
     with pytest.raises(tools.ToolError, match="already uses"):
         bridge.launch("g/cartpole")
 
-    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.12 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.15 PluginContext
     assert bridge_module.host_window(SimpleNamespace(window=window)) is window
 
 
@@ -4008,19 +4008,18 @@ def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_pa
                                                  "ppo:eval/reward": ([0, 1], [0.0, 2.0])}
 
 
-def test_configs_follow_workspace_layout_3(tmp_path):
-    """Experiments live in experiments/, every other group in shared/profiles/; selectors are unchanged."""
+def test_configs_follow_the_workspace_layout(tmp_path):
+    """Experiments and workflows live in experiments/, every other group in overrides/configs/."""
     pytest.importorskip("src.app.workspace")
     from src.app.workspace import WorkspacePaths
 
     from plugins.ai_assistant.bridge import WindowBridge
 
     paths = WorkspacePaths(tmp_path)
-    if not hasattr(paths, "config_trees"):
-        pytest.skip("this ThetaIDE predates workspace layout 3")
     experiment = paths.config_location("experiment/g/cartpole.yaml")
     model = paths.config_location("model/basics/dnn.yaml")
-    for file in (experiment, model, paths.config_location("experiment/g/_base.yaml")):
+    workflow = paths.config_location("workflow/g/chain.yaml")
+    for file in (experiment, model, workflow, paths.config_location("experiment/g/_base.yaml")):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("seed: 1\n", encoding="utf-8")
     selected = []
@@ -4031,7 +4030,9 @@ def test_configs_follow_workspace_layout_3(tmp_path):
     assert bridge.config_files() == {
         "experiment": ["experiment/g/_base.yaml", "experiment/g/cartpole.yaml"],
         "model": ["model/basics/dnn.yaml"],
+        "workflow": ["workflow/g/chain.yaml"],
     }
+    assert bridge._resolve("workflow/g/chain.yaml") == workflow.resolve()
     assert bridge._resolve("experiment/g/cartpole.yaml") == experiment.resolve()
     assert bridge._resolve("model/basics/dnn.yaml") == model.resolve()
     assert bridge._resolve(experiment.relative_to(tmp_path).as_posix()) == experiment.resolve()  # the real path

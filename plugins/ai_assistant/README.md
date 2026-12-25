@@ -40,7 +40,7 @@ A line under the message box says so. The assistant's diagnoses, comparisons and
 
 ## Chats
 
-Press **☰** to show your saved chats in a list beside the conversation. Click a chat to reopen it. Right-click (or press **Delete**) to delete one. **＋** starts a new chat. Chats are saved in `.thetaide/assistant/chats` in the workspace.
+Press **☰** to show your saved chats in a list beside the conversation. Click a chat to reopen it. Right-click (or press **Delete**) to delete one. **＋** starts a new chat. Chats are saved in `.thetaide/plugins/ai_assistant/chats` in the workspace.
 
 The **Why did it fail?**, **Compare last two** and **Tune it** chips under the conversation send a ready-made question about the selected run.
 
@@ -56,7 +56,7 @@ The **Why did it fail?**, **Compare last two** and **Tune it** chips under the c
 | `list_experiments`, `list_configs`, `read_file` | Experiment configs, component configs (models, environments, agents, paradigms) and other text files. Access is limited to the workspace. |
 | `write_file`, `edit_file` | Create or change a workspace file, such as a new experiment config. **You approve or reject each change in a dialog that shows its diff.** YAML must parse before anything is saved, and `.git`, `.venv` and `.thetaide` are never written. |
 | `plot_metrics` | Draw logged metrics as line charts, one panel per metric and one line per run (up to six). When a run trained several methods (`ppo:train/reward`, `a2c:train/reward`), each method is a line on the same panel. Optional smoothing and a log axis. **The chart appears in the chat.** |
-| `list_figures`, `show_figure` | Find the images a run produced (its results folder and `results/plots`) and show one in the chat. Only image files inside the workspace can be shown. |
+| `list_figures`, `show_figure` | Find the images a run produced (its results folder and `data/results/plots`) and show one in the chat. Only image files inside the workspace can be shown. |
 | `open_file`, `select_experiment` | Open a file in your editor; select an experiment in the tree |
 | `validate_experiment` | Compose and validate an experiment exactly as `run_pipeline.py` would, without running it: the errors, the resolved paradigm, environment and seed, and each method's effective settings. Writing an experiment file runs this automatically, so the assistant fixes errors before it calls the file ready. |
 | `search_hub` | Search the Theta Component Hub for methods, models, environments, data modules, evaluators and suites, and see which are installed |
@@ -64,7 +64,7 @@ The **Why did it fail?**, **Compare last two** and **Tune it** chips under the c
 | `launch_experiment`, `stop_run` | Start or stop compute. **Each one asks for your confirmation first.** A launch can name the experiment and run it as a labelled variant, with extra overrides and several seeds; the settings are validated before you are asked |
 | `wait_for_runs` | Wait until runs finish, then report how each ended and its final metric values |
 
-Paths that start with a config group (`experiment/`, `model/`, …) are config files: `experiment/…` is in the workspace's `experiments/` folder, every other group in `shared/profiles/`. Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
+Paths that start with a config group (`experiment/`, `model/`, …) are config files: `experiment/…` is in the workspace's `experiments/` folder, `workflow/…` in `experiments/workflows/`, every other group in `overrides/configs/`. Other relative paths are relative to the workspace root. The **Launch and stop runs without asking** setting never covers file changes, Hub installs or launches with overrides (an override can change what code a run imports).
 
 ### Comparing variants
 
@@ -78,7 +78,7 @@ The **Theta MCP Server** plugin offers these tools (its own copy of them, genera
 
 ### Figures in the chat
 
-Ask to *plot the reward of my last two runs* or *show the confusion matrix* and the image appears in the chat, scaled to the panel. Click it, or **open**, to see it full size in your image viewer. Charts the assistant draws are saved under `.thetaide/assistant/figures` and are deleted with their chat. The model does not see the images; it describes curves from the metric data it reads. Charts are drawn with matplotlib, which ThetaIDE already includes.
+Ask to *plot the reward of my last two runs* or *show the confusion matrix* and the image appears in the chat, scaled to the panel. Click it, or **open**, to see it full size in your image viewer. Charts the assistant draws are saved under `.thetaide/plugins/ai_assistant/figures` and are deleted with their chat. The model does not see the images; it describes curves from the metric data it reads. Charts are drawn with matplotlib, which ThetaIDE already includes.
 
 A run id may be `selected` (the run open in the Training Monitor) or `latest`. **Ask AI about this run** in the Training Monitor footer, and the launcher command **AI: Explain the selected run**, both diagnose the selected run.
 
@@ -88,7 +88,7 @@ A run id may be `selected` (the run open in the Training Monitor) or `latest`. *
 
 Each code block in a reply has a **⧉ Copy** link under it, for pasting a suggested config. Each tool call shows as a line in the chat. Click it to see the exact arguments the model sent and the result it got back. Click again to hide them.
 
-Chats are saved after every reply to `.thetaide/assistant/chats/` in the workspace, one JSON file per chat, written atomically. The last chat reopens when the IDE starts. The **☰** chat list shows them. The 100 most recent chats are kept. Chats hold run data from your workspace but never API keys. A saved chat can be continued with any provider, since history is stored in the provider-neutral format.
+Chats are saved after every reply to `.thetaide/plugins/ai_assistant/chats/` in the workspace, one JSON file per chat, written atomically. The last chat reopens when the IDE starts. The **☰** chat list shows them. The 100 most recent chats are kept. Chats hold run data from your workspace but never API keys. A saved chat can be continued with any provider, since history is stored in the provider-neutral format.
 
 ## Cost and prompt caching
 
