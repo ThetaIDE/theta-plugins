@@ -2,8 +2,8 @@
   "id": "wandb",
   "name": "Weights & Biases",
   "kind": "package",
-  "version": "0.1.0",
-  "description": "Send every run's records to Weights & Biases, and browse, open and sync those runs from a panel.",
+  "version": "0.2.0",
+  "description": "Send every run's records to Weights & Biases, and use the W&B site in a panel.",
   "author": "NeSyRL Team",
   "repository": "https://github.com/CameronEgb/theta-plugins",
   "license": "MIT",
@@ -66,7 +66,7 @@
               "disabled"
             ],
             "default": "online",
-            "description": "offline writes the run locally; Sync in the W&B panel uploads it."
+            "description": "offline writes the run locally; the wandb sync command uploads it."
           },
           "log_system": {
             "type": "boolean",
@@ -91,7 +91,6 @@
     "implementations": [
       "__init__.py",
       "sink.py",
-      "runs.py",
       "panel.py"
     ],
     "resources": [

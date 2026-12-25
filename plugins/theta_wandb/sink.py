@@ -5,8 +5,8 @@ run's group), entity, group (default: the experiment ID), name (default: method-
 trial in a sweep), tags, job_type, mode (online, offline or disabled), log_system (default true),
 log_checkpoints (default false).
 
-The sink writes ``wandb.json`` (run ID, URL, project, entity, mode) into the run's version folder,
-which the W&B panel reads. W&B keeps its own files in ``<version folder>/wandb``.
+The sink writes ``wandb.json`` (run ID, URL, project, entity, mode) into the run's version folder.
+W&B keeps its own files in ``<version folder>/wandb``.
 """
 from __future__ import annotations
 
