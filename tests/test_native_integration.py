@@ -21,7 +21,7 @@ from src.app.components.lifecycle import dependencies
 from src.app.components.models import HubComponent, ReleaseInfo
 from src.app.core.provider_catalog import ProviderCatalog, content_hash, file_hash
 from src.app.core.provider_loader import load_capability, load_module, provider_export, resolve_provider
-from src.app.workspace import WorkspacePaths
+from src.app.workspace import STORE_ENV, WorkspacePaths, create_identity
 
 IDS = [meta['id'] for meta in (json.loads(p.read_text()) for p in sorted(ROOT.glob('*/*/.theta_component.json')))
        if meta.get('storage_version') == 3]
@@ -34,6 +34,7 @@ def native(tmp_path_factory):
     result = subprocess.run([sys.executable, str(ROOT/'scripts/package_plugins.py'), '--ide-root', str(IDE), '--output', str(output)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     records = json.loads((output/'index.json').read_text())['packages']
+    create_identity(base/'workspace')
     paths = WorkspacePaths(base/'workspace', base/'custom-state')
     installer = HubInstaller(paths.root, paths.data_dir)
     pending = {m['id']:m for m in records}
@@ -50,7 +51,7 @@ def native(tmp_path_factory):
     catalog = ProviderCatalog(paths)
     assert not catalog.diagnostics, catalog.diagnostics
     assert {p.id for p in catalog.packages if p.managed} == set(IDS)
-    assert not paths.research.exists()
+    assert not paths.components.exists()  # an install writes nothing among the user's own packages
     assert not (paths.data_dir/'plugins').exists()
     return SimpleNamespace(base=base, output=output, paths=paths, installer=installer, records=records)
 
@@ -62,6 +63,13 @@ def environment(native, monkeypatch):
     monkeypatch.setenv('MPLCONFIGDIR',str(native.base/'matplotlib'))
     monkeypatch.setenv('THETA_MANAGED_THREADS','1')
     monkeypatch.setenv('PYTHONPATH',str(IDE))
+
+
+def separate_installer(monkeypatch, root):
+    """An installer with its own workspace and package store, so the session's packages stay as they are."""
+    monkeypatch.setenv(STORE_ENV, str(root/'store'))
+    create_identity(root/'workspace')
+    return HubInstaller(root/'workspace', root/'state')
 
 
 def execute(native, args, timeout=90):
@@ -96,6 +104,7 @@ assert not any(type(f).__name__ == '_LegacyFinder' for f in sys.meta_path)
 
 
 def test_framework_paradigms_remain_without_algorithm_plugins(native, tmp_path):
+    create_identity(tmp_path)
     env={**os.environ,'THETA_WORKSPACE':str(tmp_path),'THETA_DATA_DIR':str(tmp_path/'state')}
     code='''import sys,importlib.abc
 class Absent(importlib.abc.MetaPathFinder):
@@ -154,7 +163,7 @@ def test_environment_rules_helpers_and_models_use_package_resources(native):
 
 
 
-def test_editable_copy_edit_export_install_update_failure_uninstall(native, tmp_path):
+def test_editable_copy_edit_export_install_update_failure_uninstall(native, tmp_path, monkeypatch):
     from src.app.components.development import ComponentDevelopment
     from src.app.services.component_exporter import ComponentExporter,ComponentExportOptions
     package=ProviderCatalog(native.paths).package('dnn');before=content_hash(package.root)
@@ -168,7 +177,7 @@ def test_editable_copy_edit_export_install_update_failure_uninstall(native, tmp_
         meta=json.loads(z.read('.theta_component.json'))
         assert not {'legacy_paths','module_aliases','target_path'} & meta.keys()
         assert 'dnn_model.py' in z.namelist()
-    other=HubInstaller(tmp_path/'other',tmp_path/'other-state')
+    other=separate_installer(monkeypatch,tmp_path/'other')
     c=HubComponent.from_dict(meta);c.releases={c.version:ReleaseInfo(c.version,archive.as_uri(),file_hash(archive))}
     other.install(c,install_dependencies=False)
     cls=resolve_provider('model','native_editable_dnn',other.paths)
@@ -210,12 +219,12 @@ assert model.policy.theta_model_module is not None
     execute(native,['-c',code])
 
 
-def test_native_scaffold_export_and_install_all_authoring_kinds(native,tmp_path):
+def test_native_scaffold_export_and_install_all_authoring_kinds(native,tmp_path,monkeypatch):
     from src.app.services.plugin_scaffolder import PluginScaffolder,ScaffoldOptions
     from src.app.services.component_exporter import ComponentExporter,ComponentExportOptions
     from src.app.components.archive import validate_native_package
     from src.app.core.provider_catalog import kind_name
-    authored=tmp_path/'authored';other=HubInstaller(tmp_path/'installed',tmp_path/'state')
+    authored=tmp_path/'authored';create_identity(authored);other=separate_installer(monkeypatch,tmp_path/'other')
     for kind in ('model','agent','env','datamodule','evaluator','plotter'):
         name='native_'+kind
         result=PluginScaffolder(authored).scaffold(ScaffoldOptions(name=name,kind=kind))
@@ -255,7 +264,7 @@ def test_workspace_override_and_packaged_default_precedence(native):
     paths=native.paths
     packaged=paths.installed_components/'dnn/configs/model/basics/dnn.yaml'
     assert paths.resolve_config('model/basics/dnn.yaml')==packaged and packaged.is_file()
-    override=paths.config/'model/basics/dnn.yaml'
+    override=paths.profiles/'model/basics/dnn.yaml'
     override.parent.mkdir(parents=True,exist_ok=True)
     try:
         override.write_text('architecture: dnn\nhidden_sizes: [7, 7]\n')
@@ -392,7 +401,7 @@ def test_train_py_resolves_the_autoencoder_from_a_composed_config(native):
     GlobalHydra.instance().clear()
     try:
         # The same search path and resolution context train.py's launch() establishes.
-        with configuration_context(paths),initialize_config_dir(config_dir=str(paths.primary_config),version_base=None):
+        with configuration_context(paths),initialize_config_dir(config_dir=str(paths.framework_config),version_base=None):
             cfg=compose(config_name='config',overrides=['paradigm=unsupervised','model=basics/autoencoder',
                 'hydra.searchpath=['+','.join(paths.config_searchpath())+']'])
     finally:
@@ -458,7 +467,7 @@ def test_native_sb3_real_optuna_trial_and_checkpoint(native, monkeypatch):
     # Tuning is a component; install Optuna from this checkout into the workspace.
     from package_fixtures import install_package
     install_package(native.paths,'optuna',native.base/'optuna-archives')
-    recipe=native.paths.config/'experiment/native/tuned.yaml'
+    recipe=native.paths.experiments/'native/tuned.yaml'
     recipe.parent.mkdir(parents=True,exist_ok=True)
     recipe.write_text("""# @package _global_
 defaults:
@@ -488,7 +497,7 @@ methods:
     for key,value in native.paths.process_environment().items(): monkeypatch.setenv(key,value)
     execute(native,[str(IDE/'run_pipeline.py'),'native/tuned'],timeout=600)
     # Promotion puts the best trial's checkpoint beside the method's checkpoints.
-    root=native.paths.results/'checkpoints/native/tuned/sb3_agent'
+    root,=(native.paths.results/'checkpoints/native/tuned').glob('*/sb3_agent')
     assert (root/'best_model.zip').is_file()
     summary=json.loads((root/'tuning_summary.json').read_text())
     assert summary['objective_metric']=='eval/reward' and len(summary['trials'])==1
@@ -512,8 +521,10 @@ def test_native_cartpole_sb3_objective_worker(native,tmp_path):
     manifest=json.loads(path.read_text())
     assert len(manifest['runs'])==2
     assert all(run['status']=='completed' for run in manifest['runs'])
-    assert all([point['training_step'] for point in run['events'] if point.get('metric')=='eval/reward']==[0,8]
-               for run in manifest['runs'])
+    for run in manifest['runs']:
+        # Each run's events stay in its own log folder.
+        lines=(native.paths.root/run['artifacts']['logs']/'evaluation_events.jsonl').read_text().splitlines()
+        assert [e['training_step'] for e in map(json.loads,lines) if e.get('metric')=='eval/reward']==[0,8]
     assert all((native.paths.root/run['artifacts']['checkpoints']/'latest_model.zip').is_file()
                for run in manifest['runs'])
     assert math.isfinite(manifest['result']['value'])
@@ -523,7 +534,7 @@ def test_native_sb3_replicates_record_episodes(native,monkeypatch):
     from omegaconf import OmegaConf
     from src.app.pipeline.variability import run_execution,make_plan
     from src.app.pipeline.execution_data import ExecutionData
-    experiment=native.paths.config/'experiment/native_replicates.yaml'
+    experiment=native.paths.experiments/'native_replicates.yaml'
     experiment.parent.mkdir(parents=True,exist_ok=True)
     experiment.write_text('# @package _global_\ngroup: replicates\nexperiment_id: e\nparadigm: online_rl\n'
         'total_timesteps: 8\neval_episodes: 2\neval_freq_steps: 8\n'
@@ -541,10 +552,10 @@ def test_native_sb3_replicates_record_episodes(native,monkeypatch):
     for run in execution.runs():
         assert run['status']=='completed'
         assert (native.paths.root/run['checkpoints']/'latest_model.zip').is_file()
-        # The runner records matched greedy and sampled evaluations; greedy keeps eval/reward.
+        # Evaluation is sampled only.
         events=[event for event in execution.events(run) if event.get('metric')=='eval/reward']
         assert [event['training_step'] for event in events]==[0,8]
-        assert all(len(event['episode_outcomes'])==2 and event['deterministic_actions'] for event in events)
+        assert all(len(event['episode_outcomes'])==2 and not event['deterministic_actions'] for event in events)
         assert [event['evaluation_seed'] for event in events]==[100,101]
     assert all(point['n']==2 for point in execution.aggregate('m'))
 
