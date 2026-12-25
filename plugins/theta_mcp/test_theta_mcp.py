@@ -957,3 +957,193 @@ def test_moved_config_folders_are_followed_for_the_real_home_only(tmp_path, monk
     assert "thetaide" in json.loads(opencode.read_text())["mcp"] and _private(opencode)
     harnesses.unconfigure(["codex", "opencode"], project, home)
     assert "thetaide" not in codex.read_text() and "thetaide" not in json.loads(opencode.read_text())["mcp"]
+
+
+# ── Waiting and launching ────────────────────────────────────────────────────
+
+
+def test_wait_for_runs_tells_agents_each_call_is_capped(tmp_path):
+    """The shared description promises the window's long waits; over MCP a call returns within MAX_WAIT_SECONDS."""
+    from plugins.theta_mcp import MAX_WAIT_SECONDS
+    from plugins.theta_mcp.host import ToolHost
+
+    host = ToolHost(SimpleNamespace(current_experiment=None), tmp_path, tmp_path / "f")
+    status = {"value": "running"}
+    host.bridge.runs = lambda: [{"id": "r1", "status": status["value"], "label": None}]
+    host.bridge.run_metrics = lambda rid: {}
+    host.bridge.replicate_metrics = lambda rid: {}
+    host.bridge.poll_seconds = 0.0
+    wait = next(d for d in host.tool_definitions() if d["name"] == "wait_for_runs")
+    assert f"at most {MAX_WAIT_SECONDS} seconds" in wait["description"] and "not stuck" in wait["description"]
+    assert str(MAX_WAIT_SECONDS) in wait["input_schema"]["properties"]["timeout_minutes"]["description"]
+    assert "60" not in wait["description"]  # the window's limit does not apply here
+    early = json.loads(host.call_tool("wait_for_runs", {"run_ids": ["r1"], "timeout_minutes": 0}, "t")["text"])
+    assert early["finished"] is False and early["still_running"] == ["r1"]
+    assert f"at most {MAX_WAIT_SECONDS} seconds" in early["note"] and "still going" in early["note"]
+    status["value"] = "completed"
+    done = json.loads(host.call_tool("wait_for_runs", {"run_ids": ["r1"], "timeout_minutes": 0}, "t")["text"])
+    assert done["finished"] is True and "note" not in done
+
+
+@pytest.mark.parametrize("module", ["plugins.theta_mcp.ide_tools.bridge"])
+def test_bridge_launch_waits_for_the_run_an_asynchronous_ide_reports(tmp_path, module):
+    """ThetaIDE 3 checks a launch off the GUI thread: queue_current returns None and reports to `done`."""
+    import importlib
+    import threading
+
+    bridge_module = importlib.import_module(module)
+    tools = importlib.import_module(module.rsplit(".", 1)[0] + ".tools")
+    config = tmp_path / "in" / "config"
+    (config / "experiment" / "g").mkdir(parents=True)
+    (config / "experiment" / "g" / "cartpole.yaml").write_text("seed: 1\n")
+    window = SimpleNamespace(current_experiment="g/cartpole", compose_valid=True, compose_error=None)
+    bridge = bridge_module.WindowBridge(window, tmp_path)
+    bridge._config_trees = lambda: (("", config),)  # one config folder
+    run = {"id": "r9", "status": "queued", "backend": {"group": "g", "experiment_id": "cartpole/1200-1115"}}
+
+    def accepted(*, start, extra_overrides, label, strict, done=None):
+        threading.Timer(0.05, done, (run, None)).start()  # the launch check finishes later, elsewhere
+
+    window.queue_current = accepted
+    result = bridge.launch("g/cartpole")
+    assert result["run_id"] == "r9" and result["results"] == "g/cartpole/1200-1115"
+
+    def refused(*, start, extra_overrides, label, strict, done=None):
+        done(None, "An active or queued job already uses these results.")
+
+    window.queue_current = refused
+    with pytest.raises(tools.ToolError, match="already uses"):
+        bridge.launch("g/cartpole")
+
+    assert bridge_module.host_window(SimpleNamespace(ide_session=lambda: window)) is window  # SDK 3.15 PluginContext
+    assert bridge_module.host_window(SimpleNamespace(window=window)) is window
+
+
+def test_metrics_are_read_from_seed_and_trial_folders_and_legacy_versions(tmp_path):
+    """ThetaIDE 3 writes <method>/seed_<n> and trial_<n>/seed_<n>; older runs wrote <method>/version_<n>."""
+    from plugins.theta_mcp.ide_tools.bridge import MetricSource, result_files
+
+    def write(folder, reward):
+        folder.mkdir(parents=True)
+        (folder / "metrics.csv").write_text(f"step,eval/reward\n0,0\n1,{reward}\n")
+
+    write(tmp_path / "ppo" / "version_0", 1)
+    write(tmp_path / "ppo" / "seed_1", 2)
+    write(tmp_path / "dqn" / "trial_3" / "seed_2", 3)
+    assert [p.parent.name for p in result_files(tmp_path / "ppo", "metrics.csv")] == ["version_0", "seed_1"]
+    assert MetricSource(tmp_path, []).load() == {"dqn:eval/reward": ([0, 1], [0.0, 3.0]),
+                                                 "ppo:eval/reward": ([0, 1], [0.0, 2.0])}
+
+
+def test_configs_follow_the_workspace_layout(tmp_path):
+    """Experiments and workflows live in experiments/, every other group in overrides/configs/."""
+    pytest.importorskip("src.app.workspace")
+    from src.app.workspace import WorkspacePaths
+
+    from plugins.theta_mcp.ide_tools.bridge import WindowBridge
+
+    paths = WorkspacePaths(tmp_path)
+    experiment = paths.config_location("experiment/g/cartpole.yaml")
+    model = paths.config_location("model/basics/dnn.yaml")
+    workflow = paths.config_location("workflow/g/chain.yaml")
+    for file in (experiment, model, workflow, paths.config_location("experiment/g/_base.yaml")):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("seed: 1\n", encoding="utf-8")
+    selected = []
+    window = SimpleNamespace(workspace_paths=paths, on_config_file_selected=lambda f, rel: selected.append((f, rel)))
+    bridge = WindowBridge(window, tmp_path)
+
+    assert bridge.experiments() == ["experiment/g/cartpole.yaml"]
+    assert bridge.config_files() == {
+        "experiment": ["experiment/g/_base.yaml", "experiment/g/cartpole.yaml"],
+        "model": ["model/basics/dnn.yaml"],
+        "workflow": ["workflow/g/chain.yaml"],
+    }
+    assert bridge._resolve("workflow/g/chain.yaml") == workflow.resolve()
+    assert bridge._resolve("experiment/g/cartpole.yaml") == experiment.resolve()
+    assert bridge._resolve("model/basics/dnn.yaml") == model.resolve()
+    assert bridge._resolve(experiment.relative_to(tmp_path).as_posix()) == experiment.resolve()  # the real path
+    assert bridge.is_experiment("experiment/g/cartpole.yaml") and not bridge.is_experiment("model/basics/dnn.yaml")
+    bridge.select_experiment("experiment/g/cartpole.yaml")
+    assert selected == [(experiment.resolve(), "experiment/g/cartpole.yaml")]
+
+
+class LaunchingWindow:
+    """An IDE holding one selection, which rereads an open config from disk only when told to (as the real one does
+    only after a moment) and reports a launch to `done`."""
+
+    def __init__(self, paths):
+        self.workspace_paths = paths
+        self.current_experiment, self.compose_valid, self.compose_error = None, True, None
+        self.open: dict = {}
+        self.launched: list = []
+        self.config_workspace = SimpleNamespace(reload_open_files=self.reload)
+
+    def _read(self, name):
+        return self.workspace_paths.config_location(f"experiment/{name}.yaml").read_text(encoding="utf-8").strip()
+
+    def reload(self):
+        self.open = {name: self._read(name) for name in self.open}
+
+    def on_config_file_selected(self, _file, selector):
+        self.current_experiment = selector.removeprefix("experiment/").removesuffix(".yaml")
+        self.open.setdefault(self.current_experiment, self._read(self.current_experiment))
+
+    def queue_current(self, *, start, extra_overrides, label, strict, done=None):
+        import threading
+
+        name = self.current_experiment
+        self.launched.append((name, self.open[name]))
+        threading.Timer(0.05, done, ({"id": name, "status": "queued", "backend": {}}, None)).start()
+
+
+@pytest.fixture
+def launching(tmp_path):
+    pytest.importorskip("src.app.workspace")
+    from src.app.workspace import WorkspacePaths
+
+    from plugins.theta_mcp.ide_tools.bridge import WindowBridge
+
+    paths = WorkspacePaths(tmp_path)
+    for name in ("one", "two"):
+        file = paths.config_location(f"experiment/g/{name}.yaml")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(f"experiment_id: {name}\n", encoding="utf-8")
+    window = LaunchingWindow(paths)
+    return window, WindowBridge(window, tmp_path)
+
+
+def test_relaunching_an_edited_experiment_launches_the_edit(launching):
+    """Else it runs under its old experiment_id, over the results already there."""
+    window, bridge = launching
+    bridge.launch("g/one")
+    bridge.write_text("experiment/g/one.yaml", "experiment_id: changed\n")
+    bridge.launch("g/one")
+    assert window.launched == [("g/one", "experiment_id: one"), ("g/one", "experiment_id: changed")]
+
+
+def test_experiments_launched_at_once_are_each_launched(launching):
+    """The IDE holds one selection: without turns, one launch would take the other's or wait for its own in vain."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    window, bridge = launching
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(bridge.launch, ["g/one", "g/two"] * 2))
+    assert [r["run_id"] for r in results] == ["g/one", "g/two"] * 2
+    assert sorted(window.launched) == [("g/one", "experiment_id: one")] * 2 + [("g/two", "experiment_id: two")] * 2
+
+
+def test_a_selection_changed_during_the_check_is_never_launched_instead(launching):
+    from plugins.theta_mcp.ide_tools.tools import ToolError
+
+    window, bridge = launching
+    wait = bridge._await_selection
+
+    def user_selects_another(name):
+        wait(name)
+        bridge.select_experiment("experiment/g/two.yaml")
+
+    bridge._await_selection = user_selects_another
+    with pytest.raises(ToolError, match="another experiment was selected"):
+        bridge.launch("g/one")
+    assert window.launched == []

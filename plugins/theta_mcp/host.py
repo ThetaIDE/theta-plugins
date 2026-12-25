@@ -9,6 +9,7 @@ shows it cannot work the agent is told why, otherwise the user approves or rejec
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,14 +79,17 @@ class ToolHost:
         self.status = status or (lambda _text: None)
 
     def tool_definitions(self) -> list[dict[str, Any]]:
-        return [
+        definitions = [
             {"name": t.name, "description": t.description, "input_schema": t.parameters, "mutating": t.mutating}
             for t in self.tools.tools()
         ]
+        return [with_wait_cap(d) if d["name"] == "wait_for_runs" else d for d in definitions]
 
     def call_tool(self, name: str, arguments: dict[str, Any], who: str) -> dict[str, Any]:
         """Run a tool for `who`, from any thread. Returns {text, is_error, images: [[path, caption], ...]}."""
         result = self._call(ToolCall(id="mcp", name=name, arguments=dict(arguments or {})), who)
+        if name == "wait_for_runs" and not result.is_error:
+            result = ToolResult(explain_early_return(result.content), figures=result.figures)
         return {
             "text": result.content,
             "is_error": result.is_error,
@@ -131,3 +135,48 @@ class ToolHost:
         what = call.arguments.get("path") or call.name
         self.status(f"{'Approved' if approved else 'Rejected'} {what} for {who}")
         return approved
+
+
+# ── wait_for_runs over MCP ─────────────────────────────────────────────────
+# The server caps each wait_for_runs call (MAX_WAIT_SECONDS in __init__) because most clients drop a tool call
+# after a minute. The shared tool's description promises the window's longer waits, so agents read an early
+# return as a stuck run: tell them the truth in the description and in the reply.
+
+
+def wait_seconds() -> int:
+    from . import MAX_WAIT_SECONDS
+
+    return int(MAX_WAIT_SECONDS)
+
+
+def with_wait_cap(definition: dict[str, Any]) -> dict[str, Any]:
+    seconds = wait_seconds()
+    schema = json.loads(json.dumps(definition["input_schema"]))
+    timeout = schema.get("properties", {}).get("timeout_minutes")
+    if isinstance(timeout, dict):
+        timeout["description"] = f"How long to wait at most; over MCP each call stops after {seconds} seconds anyway."
+    return {
+        **definition,
+        "input_schema": schema,
+        "description": (
+            "Wait until runs finish (or fail), then report each one's status and final metric values (per seed, "
+            f"with their mean and std, for a run with several). Over MCP one call waits at most {seconds} seconds, "
+            "since clients time out tool calls after about a minute: finished: false means the runs are still "
+            "going, not stuck. Call it again until finished is true. A run with several seeds trains them one "
+            "after another."
+        ),
+    }
+
+
+def explain_early_return(text: str) -> str:
+    try:
+        reply = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(reply, dict) or reply.get("finished") is not False:
+        return text
+    reply["note"] = (
+        f"Not finished yet: each call waits at most {wait_seconds()} seconds (MCP clients time out longer calls). "
+        "The runs are still going; call wait_for_runs again."
+    )
+    return json.dumps(reply, indent=1, ensure_ascii=False, default=str)

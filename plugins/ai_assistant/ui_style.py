@@ -21,7 +21,7 @@ ICON_PROPERTY = "ai_assistant_icon"
 def theme_colors() -> dict[str, str]:
     """The IDE theme's colour roles (base, panel, surface, raised, border, text, muted, accent, primary, ...)."""
     try:
-        from frontend.theme import current_theme
+        from src.app.api.desktop import current_theme
 
         colors = dict(current_theme()["colors"])
         if colors.get("text") and colors.get("base"):

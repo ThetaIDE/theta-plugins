@@ -78,11 +78,11 @@ Any MCP client that supports the Streamable HTTP transport can connect. Inside a
 
 ## Long waits
 
-Most MCP clients give up on a tool call after 60 seconds (pi's adapter and Codex by default). So one `wait_for_runs` call waits at most 50 seconds. If runs are still going, its reply says so, and the agent calls it again.
+Most MCP clients give up on a tool call after 60 seconds (pi's adapter and Codex by default). So one `wait_for_runs` call waits at most 50 seconds. If runs are still going, its reply says so, and the agent calls it again. The tool's description over MCP states this limit, so agents don't read `finished: false` as a stuck run. A run with several seeds trains them one after another, so a two-seed run usually takes two or more calls.
 
 ## Approvals
 
-Reading needs no approval. Anything that changes the workspace or starts compute opens an approval dialog in ThetaIDE. The dialog names the agent ("Claude Code wants to change `in/config/experiment/cartpole.yaml`") and shows the diff for file changes. If you reject a change, the agent is told not to retry it. Outside agents are always asked. The AI Assistant's **Launch and stop runs without asking** setting doesn't apply to them.
+Reading needs no approval. Anything that changes the workspace or starts compute opens an approval dialog in ThetaIDE. The dialog names the agent ("Claude Code wants to change `experiments/cartpole.yaml`") and shows the diff for file changes. If you reject a change, the agent is told not to retry it. Outside agents are always asked. The AI Assistant's **Launch and stop runs without asking** setting doesn't apply to them.
 
 ## Security
 

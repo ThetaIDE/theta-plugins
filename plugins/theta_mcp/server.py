@@ -29,7 +29,7 @@ from urllib.parse import urlparse
 
 # Newest first. A client asking for one of these gets it; any other gets the newest.
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "thetaide", "title": "ThetaIDE", "version": "1.0.0"}
+SERVER_INFO = {"name": "thetaide", "title": "ThetaIDE", "version": "1.1.0"}
 ENDPOINT = "/mcp"
 MAX_BODY = 4 * 1024 * 1024
 MAX_IMAGE_BYTES = 4 * 1024 * 1024

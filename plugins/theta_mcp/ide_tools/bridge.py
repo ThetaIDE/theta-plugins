@@ -9,8 +9,10 @@ the window directly. File access is confined to the workspace.
 from __future__ import annotations
 
 import csv
+import inspect
 import json
 import math
+import re
 import threading
 import time
 from pathlib import Path
@@ -66,6 +68,35 @@ def read_metrics(path: Path) -> dict[str, tuple[list[Any], list[Any]]]:
     return columns
 
 
+SEEDS_OVERRIDE = re.compile(r"^\+*variability\.training_seeds=\[([^\]]*)\]$")
+SEED_OVERRIDE = re.compile(r"^\+*seed=(\d+)$")
+
+
+def launch_seeds(overrides: Any, config_seed: Any) -> dict[str, Any]:
+    """{'seed': n}, or {'seeds': [...]} for a run launched with several. The run's config holds the experiment
+    file's seed; a launch's seeds are in its overrides (see launch_overrides)."""
+    for item in reversed([str(o).strip() for o in overrides or []]):
+        if match := SEEDS_OVERRIDE.match(item):
+            seeds = [int(s) for s in match.group(1).split(",") if s.strip().isdigit()]
+            if len(seeds) > 1:
+                return {"seeds": seeds}
+            if seeds:
+                return {"seed": seeds[0]}
+        if match := SEED_OVERRIDE.match(item):
+            return {"seed": int(match.group(1))}
+    return {"seed": config_seed}
+
+
+# A method's result folders: seed_<n> and trial_<n>[/seed_<n>] since ThetaIDE 3, version_<n> before.
+RESULT_VERSION_GLOBS = ("version_*", "seed_*", "trial_*", "trial_*/seed_*")
+
+
+def result_files(method_dir: Path, name: str) -> list[Path]:
+    """`name` (metrics.csv, hparams.yaml) in each of a method folder's result versions, oldest first."""
+    found = {p for pattern in RESULT_VERSION_GLOBS for p in method_dir.glob(f"{pattern}/{name}") if p.is_file()}
+    return sorted(found, key=lambda p: p.stat().st_mtime)
+
+
 class MetricSource:
     """Reads one run's metrics: the newest metrics.csv per agent folder, else the run record's points."""
 
@@ -79,7 +110,7 @@ class MetricSource:
         agents = [p for p in sorted(self.folder.iterdir()) if p.is_dir()]
         found = []
         for agent in agents:
-            versions = sorted(agent.glob("version_*/metrics.csv"), key=lambda p: p.stat().st_mtime)
+            versions = result_files(agent, "metrics.csv")
             if versions:
                 found.append((f"{agent.name}:" if len(agents) > 1 else "", versions[-1]))
         return found
@@ -122,6 +153,21 @@ def ide_feature(owner: Any, name: str, what: str) -> Any:
     return feature
 
 
+def host_window(context: Any) -> Any:
+    """The IDE session the bridge drives: the window, from PluginContext.ide_session() (SDK 3.15). Test doubles
+    name it `window`."""
+    session = getattr(context, "ide_session", None)
+    return session() if callable(session) else getattr(context, "window", None)
+
+
+def takes_done(queue_current: Any) -> bool:
+    """True when the IDE's queue_current reports its outcome to a `done(run, error)` callback (ThetaIDE 3)."""
+    try:
+        return "done" in inspect.signature(queue_current).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 class WindowBridge:
     def __init__(self, window: Any, workspace: Path):
         from .hub import HubAccess
@@ -136,9 +182,11 @@ class WindowBridge:
         # True when the assistant's user pressed Stop; long waits (launch, wait_for_runs) check it. The panel
         # points it at its worker; calls from outside agents never see it set.
         self.should_stop = lambda: False
+        # One launch at a time: a launch selects its experiment in the IDE, which holds one selection.
+        self._launching = threading.Lock()
         self.poll_seconds = 5.0  # how often wait_for_runs looks at run statuses
-        # Charts the assistant draws; the panel points this at <data dir>/assistant/figures.
-        self.figures_dir = self.workspace / ".thetaide" / "assistant" / "figures"
+        # Charts the assistant draws; each plugin points this at its own folder.
+        self.figures_dir = self.workspace / ".thetaide" / "plugins" / "figures"
 
     # ── Reading ─────────────────────────────────────────────────────────────
 
@@ -164,7 +212,7 @@ class WindowBridge:
             "method": config.get("method_name") or config.get("agent"),
             "model": config.get("model") or None,
             "environment": config.get("env"),
-            "seed": config.get("seed"),
+            **launch_seeds(run.get("overrides"), config.get("seed")),
             "simulated": bool(run.get("simulated")),
             "description": run.get("description") or None,
             "label": run.get("label") or None,
@@ -184,7 +232,24 @@ class WindowBridge:
         }
 
     def runs(self) -> list[dict[str, Any]]:
-        return [self.summary(r) for r in self._runs()]
+        return [self._listed(run) for run in self._runs()]
+
+    def run_page(self, start: int, count: int, status: str = "") -> tuple[int, list[dict[str, Any]]]:
+        """(how many runs match, summaries of runs[start:start + count]): only the page is summarized, so
+        paging through thousands of runs costs one pass, not one per page."""
+        runs = self._runs()
+        if status:
+            runs = [r for r in runs if r.get("status") == status]
+        return len(runs), [self._listed(run) for run in runs[start : start + count]]
+
+    def _listed(self, run: dict) -> dict[str, Any]:
+        summary = self.summary(run)
+        # Seeds train one after another: say how far a running job has got.
+        if summary.get("seeds") and run.get("status") in ("queued", "starting", "running"):
+            entries = self._manifest_entries(run)[1]
+            done = sum(1 for e in entries if e.get("status") not in (None, "", "queued", "pending", "running", "starting"))
+            summary["seeds_done"] = min(done, len(summary["seeds"]))
+        return summary
 
     def _run_folder(self, run: dict) -> Path | None:
         folder = getattr(self.window, "run_folder", lambda _run: None)(run)
@@ -199,7 +264,7 @@ class WindowBridge:
         if folder is not None:
             import yaml
 
-            candidates = sorted(folder.glob("*.yaml")) or sorted(folder.glob("*/version_*/hparams.yaml"))
+            candidates = sorted(folder.glob("*.yaml")) or [p for agent in sorted(folder.iterdir()) if agent.is_dir() for p in result_files(agent, "hparams.yaml")]
             for path in candidates[:2]:
                 try:
                     result[path.relative_to(folder).as_posix()] = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -215,40 +280,30 @@ class WindowBridge:
         return getter(run)
 
     def run_metrics(self, run_id: str) -> dict[str, tuple[list[Any], list[Any]]]:
-        series = self.metric_source(self._run(run_id)).load()
+        replicates = self.replicate_metrics(run_id)
+        series = {} if len(replicates) > 1 else self.metric_source(self._run(run_id)).load()
         if series:
             return series
-        # A run with several seeds keeps each seed's metrics in its own folder: name them per seed.
+        # A run with several seeds keeps each seed's metrics in its own version folder, and the run folder's
+        # reader sees only the newest: name them per seed instead.
         return {
             f"{seed}: {name}": data
-            for seed, replicate in self.replicate_metrics(run_id).items()
+            for seed, replicate in replicates.items()
             for name, data in replicate["metrics"].items()
         }
 
     def replicate_metrics(self, run_id: str) -> dict[str, dict[str, Any]]:
         """For a run launched with several seeds: '<method> · seed <n>' -> {status, metrics}. Empty otherwise.
 
-        The pipeline records each seed in results/executions/<group>/<experiment id>/<execution>/manifest.json;
+        The pipeline records each seed in <results>/executions/<group>/<experiment id>/<execution>/manifest.json,
+        with its folders relative to the workspace;
         the newest execution is the run's."""
-        backend = self._run(run_id).get("backend") or {}
-        logs_dir = getattr(getattr(self.window, "jobs", None), "logs_dir", None)
-        group, experiment_id = backend.get("group"), backend.get("experiment_id")
-        if not (logs_dir and group and experiment_id):
-            return {}
-        results = Path(logs_dir).parent  # <project>/results
-        root = results / "executions" / str(group) / str(experiment_id)
-        try:
-            manifests = sorted(root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime)
-            manifest = json.loads(manifests[-1].read_text(encoding="utf-8")) if manifests else {}
-        except (OSError, ValueError):
-            return {}
+        results, entries = self._manifest_entries(self._run(run_id))
         replicates: dict[str, dict[str, Any]] = {}
-        for entry in manifest.get("runs") or []:
-            if not isinstance(entry, dict):
-                continue
+        for entry in entries:
             seed = f"{entry.get('method')} · seed {entry.get('training_seed')}"
             folder = (
-                results.parent
+                self.workspace
                 / str(entry.get("logs", ""))
                 / str(entry.get("agent", ""))
                 / str(entry.get("version", ""))
@@ -259,6 +314,25 @@ class WindowBridge:
                 metrics = {}
             replicates[seed] = {"status": entry.get("status"), "metrics": metrics}
         return replicates
+
+    def _results(self) -> Path:
+        """The workspace's results folder, which the job runner's logs folder is in."""
+        return Path(self.window.jobs.logs_dir).parent
+
+    def _manifest_entries(self, run: dict) -> tuple[Path, list[dict[str, Any]]]:
+        """The results folder and the run's seeds as its newest execution manifest lists them (empty: none)."""
+        backend = run.get("backend") or {}
+        group, experiment_id = backend.get("group"), backend.get("experiment_id")
+        if not (group and experiment_id):
+            return Path(), []
+        results = self._results()
+        root = results / "executions" / str(group) / str(experiment_id)
+        try:
+            manifests = sorted(root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime)
+            manifest = json.loads(manifests[-1].read_text(encoding="utf-8")) if manifests else {}
+        except (OSError, ValueError):
+            return results, []
+        return results, [e for e in manifest.get("runs") or [] if isinstance(e, dict)]
 
     def metric_source(self, run: dict) -> MetricSource:
         """A snapshot of where a run's metrics live, safe to read from any thread."""
@@ -280,39 +354,69 @@ class WindowBridge:
             for r in chosen
         ]
 
-    def _config_root(self) -> Path:
+    def _config_trees(self) -> tuple[tuple[str, Path], ...]:
+        """Where the workspace's config files live, as (selector prefix, folder) pairs: `experiment/a/b.yaml` is
+        `experiments/a/b.yaml`, `workflow/a/b.yaml` is `experiments/workflows/a/b.yaml` and any other selector a
+        file under `overrides/configs`. A file belongs to the first folder that holds it."""
         paths = getattr(self.window, "workspace_paths", None)
-        if paths is not None:
-            return Path(paths.config)
-        try:  # older IDE builds without WorkspacePaths
-            from frontend.config_tree import find_config_root
-        except ImportError:
-            return self.workspace / "in" / "config"
-        return Path(find_config_root())
+        if paths is None:
+            try:  # a window-less test double: the workspace's own config folders
+                from src.app.api.workspace import WorkspacePaths
+            except ImportError:  # outside ThetaIDE
+                experiments = self.workspace / "experiments"
+                return (("workflow/", experiments / "workflows"), ("experiment/", experiments),
+                        ("", self.workspace / "overrides" / "configs"))
+            paths = WorkspacePaths(self.workspace)
+        return tuple((prefix, Path(folder)) for prefix, folder in paths.config_trees)
+
+    def _config_file(self, selector: str) -> Path:
+        """The workspace file of config `selector` (group/name.yaml), whether or not it exists."""
+        selector = Path(selector).as_posix()
+        for prefix, folder in self._config_trees():
+            if selector.startswith(prefix) or selector + "/" == prefix:
+                return folder / selector[len(prefix):]
+        raise ToolError(f"{selector} is not a config path.")
+
+    def _config_selector(self, file: Path) -> str | None:
+        """The selector of a workspace config file or folder (experiment/..., group/...), or None."""
+        file = Path(file).resolve()
+        for prefix, folder in self._config_trees():
+            folder = folder.resolve()
+            if file == folder and prefix:
+                return prefix.rstrip("/")
+            if file.is_relative_to(folder) and file != folder:
+                return prefix + file.relative_to(folder).as_posix()
+        return None
+
+    def _experiments_folder(self) -> Path:
+        return self._config_file("experiment")
 
     def experiments(self) -> list[str]:
-        root = self._config_root()
-        folder = next(
-            (root / n for n in ("experiment", "experiments") if (root / n).is_dir()),
-            None,
-        )
-        if folder is None:
+        folder = self._experiments_folder()
+        if not folder.is_dir():
             return []
         return [
-            p.relative_to(root).as_posix()
+            "experiment/" + p.relative_to(folder).as_posix()
             for p in sorted(folder.rglob("*.y*ml"))
-            if not p.name.startswith("_") and not any(part.startswith(".") for part in p.parts)
+            if self._config_selector(p) == "experiment/" + p.relative_to(folder).as_posix()  # not a workflow
+            and not p.name.startswith("_") and not any(part.startswith(".") for part in p.relative_to(folder).parts)
         ]
 
     def _resolve(self, path: str) -> Path:
         """A workspace path. Relative paths that start with a config group (experiment/, model/, ...)
-        are inside the config directory; other relative paths are relative to the workspace root."""
+        are config selectors; other relative paths are relative to the workspace root."""
         candidate = Path(path).expanduser()
         if not candidate.is_absolute():
-            root = self._config_root()
             first = candidate.parts[0] if candidate.parts else ""
-            in_config = first not in ("", ".", "..") and ((root / first).is_dir() or (root / candidate).is_file())
-            candidate = (root if in_config else self.workspace) / candidate
+            in_config = False
+            if first not in ("", ".", ".."):
+                try:
+                    config = self._config_file(candidate.as_posix())
+                    group = self._config_file(first)
+                except ToolError:
+                    config = group = None
+                in_config = config is not None and (first == "experiment" or group.is_dir() or config.is_file())
+            candidate = config if in_config else self.workspace / candidate
         resolved = candidate.resolve()
         if not resolved.is_relative_to(self.workspace):
             raise ToolError(f"{path} is outside the workspace ({self.workspace}); only workspace files are allowed.")
@@ -325,19 +429,23 @@ class WindowBridge:
         return resolved
 
     def config_files(self, group: str = "") -> dict[str, list[str]]:
-        root = self._config_root()
         groups: dict[str, list[str]] = {}
-        for path in sorted(root.rglob("*.y*ml")):
-            rel = path.relative_to(root)
-            if any(part.startswith(".") for part in rel.parts) or rel.parts[0] == "hydra":
+        known: set[str] = set()
+        for prefix, folder in self._config_trees():
+            if not folder.is_dir():
                 continue
-            key = rel.parts[0] if len(rel.parts) > 1 else "(root)"
-            if not group or key == group:
-                groups.setdefault(key, []).append(rel.as_posix())
+            for path in sorted(folder.rglob("*.y*ml")):
+                rel = Path(prefix + path.relative_to(folder).as_posix())
+                if any(part.startswith(".") for part in rel.parts) or rel.parts[0] == "hydra":
+                    continue
+                if self._config_selector(path) != rel.as_posix():  # an earlier folder holds it
+                    continue
+                key = rel.parts[0] if len(rel.parts) > 1 else "(root)"
+                known.add(key)
+                if not group or key == group:
+                    groups.setdefault(key, []).append(rel.as_posix())
         if group and not groups:
-            raise ToolError(
-                f"No config group {group!r}. Groups: {', '.join(sorted(p.name for p in root.iterdir() if p.is_dir()))}"
-            )
+            raise ToolError(f"No config group {group!r}. Groups: {', '.join(sorted(known))}")
         return groups
 
     def overview(self, limit: int = 4000) -> str:
@@ -385,12 +493,11 @@ class WindowBridge:
 
     def _refresh_tree(self, written: Path) -> None:
         """Show a new or changed config in the experiment tree."""
-        root = self._config_root().resolve()
         tree = getattr(self.window, "config_tree", None)
-        if tree is None or not written.is_relative_to(root):
+        folder = self._config_selector(written.parent)
+        if tree is None or folder is None:
             return
         try:
-            folder = written.parent.relative_to(root).as_posix()
             self.on_gui(lambda: tree.populate(ensure_expanded=folder))
         except Exception:
             pass  # the file is written; the tree refreshes on its next scan
@@ -409,8 +516,8 @@ class WindowBridge:
         folders = [f for f in [self._run_folder(run)] if f is not None]
         backend = run.get("backend") or {}
         if backend.get("group") and backend.get("experiment_id"):
-            # Plotters write to results/plots/<group>/<result id>; the result id starts with the experiment id.
-            plots = self.workspace / "results" / "plots" / str(backend["group"])
+            # Plotters write to <results>/plots/<group>/<result id>; the result id starts with the experiment id.
+            plots = self._results() / "plots" / str(backend["group"])
             if plots.is_dir():
                 folders += sorted(plots.glob(f"{backend['experiment_id']}*"))
         return find_images(folders, self.workspace)
@@ -433,7 +540,7 @@ class WindowBridge:
     def _experiment_name(self, path: str) -> str | None:
         """The Hydra name of an experiment config (group/name), or None for any other file."""
         resolved = self._resolve(path)
-        folder = (self._config_root() / "experiment").resolve()
+        folder = self._experiments_folder().resolve()
         if resolved.suffix not in (".yaml", ".yml") or not resolved.is_relative_to(folder):
             return None
         if resolved.name.startswith("_"):
@@ -497,12 +604,11 @@ class WindowBridge:
         return f"Opened {resolved.relative_to(self.workspace)}" + (f" at line {line}." if line else ".")
 
     def select_experiment(self, path: str) -> str:
-        root = self._config_root()
-        resolved = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
-        if not resolved.is_file() or not resolved.is_relative_to(root.resolve()):
+        resolved = self._resolve(path) if not Path(path).is_absolute() else Path(path).resolve()
+        rel = self._config_selector(resolved)
+        if not resolved.is_file() or rel is None:
             raise ToolError(f"{path} is not an experiment config. Call list_experiments for valid paths.")
-        rel = resolved.relative_to(root.resolve()).as_posix()
-        ide_feature(self.window, "on_config_file_opened", "select experiments")(resolved, rel)
+        ide_feature(self.window, "on_config_file_selected", "select experiments")(resolved, rel)
         return (
             f"Selected {rel}. The IDE validates it in the background; call launch_experiment once the user "
             "wants it run (it reports if validation has not finished)."
@@ -559,6 +665,7 @@ class WindowBridge:
             lines.append(f"Variant: {label}")
         lines += [f"Override: {o}" for o in extra]
         lines.append("✓ Validated by the training pipeline with these settings.")
+        lines += launch_details(report)
         return "\n".join(lines)
 
     def _launch_target(self, path: str) -> str:
@@ -572,7 +679,7 @@ class WindowBridge:
         bare = bare if bare.endswith((".yaml", ".yml")) else f"{bare}.yaml"
         name = self._experiment_name(path) if path.endswith((".yaml", ".yml")) else None
         name = name or self._experiment_name(f"experiment/{bare}")
-        if name is None or not (self._config_root() / "experiment" / f"{name}.yaml").is_file():
+        if name is None or not self._config_file(f"experiment/{name}.yaml").is_file():
             raise ToolError(f"{path} is not an experiment config. Call list_experiments for valid paths.")
         return name
 
@@ -583,32 +690,63 @@ class WindowBridge:
         queue. Called on the worker thread: selecting an experiment means waiting for the IDE to validate it."""
         name = self._launch_target(path)
         extra = self.launch_overrides(overrides, seeds)
+        with self._launching:
+            return self._launch(name, extra, label, select=bool(path))
+
+    def _launch(self, name: str, extra: list[str], label: str, *, select: bool) -> dict[str, Any] | str:
         window = self.window
         if not hasattr(window, "queue_current"):
             if extra or label:
                 raise ToolError("This ThetaIDE build cannot launch with overrides, seeds or a label. Update ThetaIDE.")
-            if path:
+            if select:
                 self.on_gui(lambda: self.select_experiment(f"experiment/{name}.yaml"))
                 self._await_selection(name)
             return self.on_gui(self.launch_current)
+        # The IDE notices a file changed on disk only after a moment, and until then would launch the experiment as
+        # it was, under its old experiment_id. Read open configs again first (unsaved edits are kept).
+        reload = getattr(getattr(window, "config_workspace", None), "reload_open_files", None)
+        if reload is not None:
+            self.on_gui(reload)
         if self.on_gui(lambda: getattr(window, "current_experiment", None)) != name:
             self.on_gui(lambda: self.select_experiment(f"experiment/{name}.yaml"))
         self._await_selection(name)
         try:
-            from src.app.services.config_service import LaunchError
+            from src.app.api.errors import LaunchError
         except ImportError:  # only outside ThetaIDE (tests): queue_current raises it, so the IDE has it
-            LaunchError = RuntimeError  # noqa: N806
+            LaunchError = RuntimeError
 
-        def queue() -> dict:
+        # ThetaIDE 3 checks a launch off the GUI thread and reports the run to `done`; queue_current then returns
+        # None. Older builds return the run. This worker thread waits for the outcome.
+        outcome: dict[str, Any] = {}
+        reported = threading.Event()
+
+        def done(run: dict | None, error: Any) -> None:
+            outcome.update(run=run, error=error)
+            reported.set()
+
+        def queue() -> dict | None:
+            if getattr(window, "current_experiment", None) != name:
+                raise ToolError(f"Not launched: another experiment was selected while {name} was being checked. Try again.")
+            options: dict[str, Any] = dict(start=True, extra_overrides=extra, label=label, strict=True)
+            if takes_done(window.queue_current):
+                options["done"] = done
             try:
-                run = window.queue_current(start=True, extra_overrides=extra, label=label, strict=True)
+                return window.queue_current(**options)
             except LaunchError as exc:
                 raise ToolError(f"Cannot launch {name}: {exc}") from exc
-            if run is None:
-                raise ToolError(f"Cannot launch {name}; see the IDE's console.")
-            return run
 
         run = self.on_gui(queue)
+        if run is None and takes_done(window.queue_current):
+            deadline = time.monotonic() + SELECT_TIMEOUT_SECONDS
+            while not reported.wait(0.2):
+                if self.should_stop() or time.monotonic() > deadline:
+                    raise ToolError(f"ThetaIDE is still checking {name} before queueing it. Call list_runs to see "
+                                    "whether it was queued.")
+            run, error = outcome.get("run"), outcome.get("error")
+            if error is not None:
+                raise ToolError(f"Cannot launch {name}: {error}")
+        if run is None:
+            raise ToolError(f"Cannot launch {name}; see the IDE's console.")
         backend = run.get("backend") or {}
         return {
             "run_id": run.get("id"),
@@ -660,6 +798,27 @@ class WindowBridge:
         jobs = ide_feature(self.window, "jobs", "stop runs")
         ide_feature(jobs, "cancel", "stop runs")(job_id)
         return f"Cancelling run {run_id}; its processes are being terminated."
+
+
+def launch_details(report: dict[str, Any], width: int = 160) -> list[str]:
+    """What a validated launch will run, for the person approving it: the resolved settings, each method's
+    effective settings, and the pipeline's notices."""
+    lines: list[str] = []
+    resolved = report.get("resolved") or {}
+    if resolved:
+        lines += ["", "Resolved: " + ", ".join(f"{k}={v}" for k, v in resolved.items())]
+    methods = report.get("methods")
+    if isinstance(methods, dict):
+        for name, settings in methods.items():
+            if isinstance(settings, dict):
+                text = ", ".join(f"{k}={v}" for k, v in settings.items() if not isinstance(v, (dict, list)))
+            else:
+                text = str(settings)
+            lines.append(f"Method {name}: {text[:width] + ('…' if len(text) > width else '')}")
+    elif methods:
+        lines.append(f"Methods: {str(methods)[:width]}…")
+    lines += [f"Note: {n}" for n in report.get("notices") or []]
+    return lines
 
 
 def summarize_report(report: dict[str, Any]) -> dict[str, Any]:
