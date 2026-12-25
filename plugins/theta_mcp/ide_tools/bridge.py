@@ -182,6 +182,8 @@ class WindowBridge:
         # True when the assistant's user pressed Stop; long waits (launch, wait_for_runs) check it. The panel
         # points it at its worker; calls from outside agents never see it set.
         self.should_stop = lambda: False
+        # One launch at a time: a launch selects its experiment in the IDE, which holds one selection.
+        self._launching = threading.Lock()
         self.poll_seconds = 5.0  # how often wait_for_runs looks at run statuses
         # Charts the assistant draws; each plugin points this at its own folder.
         self.figures_dir = self.workspace / ".thetaide" / "plugins" / "figures"
@@ -688,14 +690,23 @@ class WindowBridge:
         queue. Called on the worker thread: selecting an experiment means waiting for the IDE to validate it."""
         name = self._launch_target(path)
         extra = self.launch_overrides(overrides, seeds)
+        with self._launching:
+            return self._launch(name, extra, label, select=bool(path))
+
+    def _launch(self, name: str, extra: list[str], label: str, *, select: bool) -> dict[str, Any] | str:
         window = self.window
         if not hasattr(window, "queue_current"):
             if extra or label:
                 raise ToolError("This ThetaIDE build cannot launch with overrides, seeds or a label. Update ThetaIDE.")
-            if path:
+            if select:
                 self.on_gui(lambda: self.select_experiment(f"experiment/{name}.yaml"))
                 self._await_selection(name)
             return self.on_gui(self.launch_current)
+        # The IDE notices a file changed on disk only after a moment, and until then would launch the experiment as
+        # it was, under its old experiment_id. Read open configs again first (unsaved edits are kept).
+        reload = getattr(getattr(window, "config_workspace", None), "reload_open_files", None)
+        if reload is not None:
+            self.on_gui(reload)
         if self.on_gui(lambda: getattr(window, "current_experiment", None)) != name:
             self.on_gui(lambda: self.select_experiment(f"experiment/{name}.yaml"))
         self._await_selection(name)
@@ -705,7 +716,7 @@ class WindowBridge:
             LaunchError = RuntimeError
 
         # ThetaIDE 3 checks a launch off the GUI thread and reports the run to `done`; queue_current then returns
-        # None. Older builds (and the daemon's session) return the run. This worker thread waits for the outcome.
+        # None. Older builds return the run. This worker thread waits for the outcome.
         outcome: dict[str, Any] = {}
         reported = threading.Event()
 
@@ -714,6 +725,8 @@ class WindowBridge:
             reported.set()
 
         def queue() -> dict | None:
+            if getattr(window, "current_experiment", None) != name:
+                raise ToolError(f"Not launched: another experiment was selected while {name} was being checked. Try again.")
             options: dict[str, Any] = dict(start=True, extra_overrides=extra, label=label, strict=True)
             if takes_done(window.queue_current):
                 options["done"] = done

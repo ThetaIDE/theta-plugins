@@ -3310,7 +3310,8 @@ def test_streaming_redraws_only_the_reply_being_written(tmp_path):
         panel.transcript.setMarkdown = original
         panel._render()  # a full rebuild lays it out the same way
         assert panel.transcript.document().toMarkdown() == streamed
-        assert "# Plan" in streamed and "```py" in streamed
+        # Not "# Plan": once a real window has set the app's fixed-width font, Qt writes headings as "# `Plan`".
+        assert "Plan" in streamed and "```py" in streamed
 
         bar.setValue(0)  # scrolled up to read: streaming leaves the view alone
         panel._on_delta(" more")

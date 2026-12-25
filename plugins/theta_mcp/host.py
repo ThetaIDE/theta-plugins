@@ -5,8 +5,6 @@ rules). Requests arrive on the MCP server's threads. Reads that touch the window
 that wait on the network or on runs (Hub installs, launches, wait_for_runs) stay on the request's thread so the
 IDE stays responsive. Anything that changes the workspace or starts compute is previewed first; if the preview
 shows it cannot work the agent is told why, otherwise the user approves or rejects it in a dialog naming the agent.
-Without a window (the ThetaIDE daemon) an `approver` decides instead, waiting on the request's thread: the server's
-ApprovalBroker, answered from ThetaIDE's TUI.
 """
 
 from __future__ import annotations
@@ -22,10 +20,6 @@ from .ide_tools.approval import ApprovalDialog, describe_request
 from .ide_tools.bridge import WindowBridge
 from .ide_tools.chat_types import ToolCall
 from .ide_tools.tools import ToolError, ToolRegistry, ToolResult, build_ide_tools
-from .series import resolver, series_tools
-
-# The plugin's own read-only tools (series.py) return whole curves: far more than the IDE set's result cap.
-MAX_OWN_RESULT_CHARS = 2_000_000
 
 DECLINED = "The user declined this action in ThetaIDE. Do not retry it; ask them what they would like instead."
 
@@ -73,12 +67,8 @@ class ToolHost:
         *,
         status: Callable[[str], None] | None = None,
         tools: ToolRegistry | None = None,
-        approver: Callable[..., bool] | None = None,
     ):
         self.window = window
-        # request(client=, tool=, title=, summary=, preview=, is_diff=, arguments=) -> bool, called on the
-        # request's thread. None: ask with a dialog on the GUI thread.
-        self.approver = approver
         self.invoker = MainThreadInvoker()  # created on the GUI thread, so it runs things there
         self.bridge = WindowBridge(window, workspace)
         self.bridge.figures_dir = figures_dir
@@ -86,14 +76,12 @@ class ToolHost:
         self.bridge.hub.on_gui = self.invoker.invoke
         self.bridge.should_stop = lambda: self.invoker.closing
         self.tools = tools if tools is not None else build_ide_tools(self.bridge)
-        own = series_tools(self.bridge, resolver(self.bridge)) if tools is None else []
-        self.own = {t.name: t for t in own if self.tools.get(t.name) is None}
         self.status = status or (lambda _text: None)
 
     def tool_definitions(self) -> list[dict[str, Any]]:
         definitions = [
             {"name": t.name, "description": t.description, "input_schema": t.parameters, "mutating": t.mutating}
-            for t in [*self.tools.tools(), *self.own.values()]
+            for t in self.tools.tools()
         ]
         return [with_wait_cap(d) if d["name"] == "wait_for_runs" else d for d in definitions]
 
@@ -115,18 +103,13 @@ class ToolHost:
     # ── Internals ──────────────────────────────────────────────────────────
 
     def _call(self, call: ToolCall, who: str) -> ToolResult:
-        if call.name in self.own:
-            try:
-                return self.invoker.invoke(lambda: self._own(call))
-            except RuntimeError as exc:  # shutting down
-                return ToolResult(str(exc), is_error=True)
         try:
             if self.tools.is_mutating(call.name):
                 try:
                     preview = self._on_tool_thread(call, self.tools.preview)
                 except ToolError as exc:  # it would fail anyway: no need to ask the user
                     return ToolResult(str(exc), is_error=True)
-                if not self._approved(call, preview, who):
+                if not self.invoker.invoke(lambda: self.confirm(call, preview, who)):
                     return ToolResult(DECLINED, is_error=True)
             result = self._on_tool_thread(call, self.tools.execute)
         except RuntimeError as exc:  # shutting down
@@ -139,32 +122,6 @@ class ToolHost:
         if self.tools.runs_in_background(call.name):
             return fn(call)
         return self.invoker.invoke(lambda: fn(call))
-
-    def _approved(self, call: ToolCall, preview: str, who: str) -> bool:
-        if self.approver is None:
-            return bool(self.invoker.invoke(lambda: self.confirm(call, preview, who)))
-        current = self.invoker.invoke(lambda: getattr(self.window, "current_experiment", None))
-        title, summary, shown, is_diff = describe_request(call.name, call.arguments, preview, who, current)
-        approved = bool(self.approver(client=who, tool=call.name, title=title, summary=summary, preview=shown,
-                                      is_diff=is_diff, arguments=call.arguments))
-        what = call.arguments.get("path") or call.name
-        self.invoker.invoke(lambda: self.status(f"{'Approved' if approved else 'Rejected'} {what} for {who}"))
-        return approved
-
-    def _own(self, call: ToolCall) -> ToolResult:
-        """One of the plugin's own read-only tools, on the GUI thread, with a result as large as it needs."""
-        tool = self.own[call.name]
-        allowed = set(tool.parameters.get("properties", {}))
-        try:
-            value = tool.handler(**{k: v for k, v in call.arguments.items() if k in allowed})
-        except ToolError as exc:
-            return ToolResult(str(exc), is_error=True)
-        except Exception as exc:  # a tool bug must not end the session
-            return ToolResult(f"{type(exc).__name__}: {exc}", is_error=True)
-        text = json.dumps(value, separators=(",", ":"), default=str)
-        if len(text) > MAX_OWN_RESULT_CHARS:
-            return ToolResult("The curves are too large; ask for fewer runs, metrics or points.", is_error=True)
-        return ToolResult(text)
 
     def confirm(self, call: ToolCall, preview: str, who: str) -> bool:
         """Ask the user, on the GUI thread. Outside agents are always asked."""
