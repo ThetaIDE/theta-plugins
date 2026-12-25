@@ -284,9 +284,11 @@ def _submit(root, experiment, overrides, cfg, *, launch, allocation=None):
         script += 'unset THETA_RESOURCE_POOL THETA_RESOURCE_QUEUE_PARENT THETAIDE_SETTINGS_FILE\n'
         # The allocation loads its own pinned inputs from the extracted bundle.
         script += 'unset THETA_CONFIG_SNAPSHOT THETA_INPUTS_SNAPSHOT THETA_PIPELINE_PID\n'
-        script += 'export THETA_WORKSPACE=' + shlex.quote(str(snapshot)) + '\n'
-        script += 'export THETA_DATA_DIR=' + shlex.quote(str(snapshot / '.thetaide')) + '\n'
+        # A scratch job has no snapshot in the control root: its supervisor works from the control
+        # workspace, and `run` points the training process at the bundle it extracts to scratch.
         bootstrap_root = root if policy else snapshot
+        script += 'export THETA_WORKSPACE=' + shlex.quote(str(bootstrap_root)) + '\n'
+        script += 'export THETA_DATA_DIR=' + shlex.quote(str(bootstrap_root / '.thetaide')) + '\n'
         pythonpath = [str(bootstrap_root), *(str(snapshot / str(extra)) for extra in site.get('extra_pythonpath') or [])]
         script += 'export PYTHONPATH=' + shlex.quote(':'.join(pythonpath)) + '\n'
         if site.get('module_loads'):

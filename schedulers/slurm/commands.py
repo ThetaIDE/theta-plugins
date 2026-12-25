@@ -185,7 +185,7 @@ def bootstrap_command(root, site, experiment):
 def shortcuts(root, site):
     from src.app.api.sites import connection
     config = connection(root, site)
-    directory = safe_path(root, config.get('_shortcuts', {}).get('directory', 'src/usr/sites/' + site.split('/')[0] + '/bin'))
+    directory = safe_path(root, config.get('_shortcuts', {}).get('directory', '.thetaide/shortcuts/' + site.split('/')[0]))
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
     import hashlib

@@ -1,3 +1,11 @@
+# 3.2.1
+
+- A scratch job's supervisor works from the remote workspace. It pointed at a snapshot folder that
+  scratch jobs do not have.
+- "Open your settings for this site" opens your copy of the site's `_user.yaml` instead of copying
+  the whole cluster profile. Needs SDK 3.14, which added that file.
+- Shortcut scripts go to `.thetaide/shortcuts/SITE` when a site names no folder.
+
 # 3.2.0
 
 - Concurrent seed workers and trials in one allocation. On CPU (`trainer.accelerator: cpu`), a fresh

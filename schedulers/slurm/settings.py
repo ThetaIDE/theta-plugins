@@ -22,7 +22,7 @@ class SiteSetup(QWidget):
         layout.addWidget(self.experiment)
         for title, action in [('Copy first-run upload and package setup', self.copy_setup),
                               ('Create project SSH / push / sync shortcuts', self.make_shortcuts),
-                              ('Open editable site configuration', self.open_config)]:
+                              ('Open your settings for this site', self.open_config)]:
             button = QPushButton(title); button.clicked.connect(action); layout.addWidget(button)
         self.status = label('Address, SSH and transfer settings belong to the selected site component in Components.', 'muted')
         self.status.setWordWrap(True); layout.addWidget(self.status)
@@ -61,7 +61,7 @@ class SiteSetup(QWidget):
         from PyQt6.QtGui import QDesktopServices
         from src.app.api.config import ConfigurationFiles
         component = self.site.currentText().split('/')[0]
-        path = ConfigurationFiles(self.paths).create_override(f'site/{component}/_defaults.yaml')
+        path = ConfigurationFiles(self.paths).create_override(f'site/{component}/_user.yaml')
         if path.is_file(): QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 

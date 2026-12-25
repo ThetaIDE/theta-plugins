@@ -1,7 +1,7 @@
 # Weights & Biases
 
 The Theta package `wandb`, with two capabilities: a telemetry sink that turns every Theta run into a
-W&B run, and a panel that shows your W&B sign-in and the open experiment's W&B runs.
+W&B run, and a panel that shows the W&B site.
 
 Needs Theta SDK 3.8 and the `wandb` library (`dependencies.pip`).
 
@@ -21,11 +21,11 @@ starts.
 ## Release
 
 ```bash
-theta component export wandb --out dist/wandb-0.1.0.zip
-theta component export wandb --out dist/wandb-0.2.0.zip --version 0.2.0   # also bumps the manifest
+theta component export wandb --out dist/wandb-0.2.0.zip
+theta component export wandb --out dist/wandb-0.3.0.zip --version 0.3.0   # also bumps the manifest
 ```
 
-Install an archive with `theta component install wandb-0.1.0.zip` or **File → Install Package from
+Install an archive with `theta component install wandb-0.2.0.zip` or **File → Install Package from
 Archive…**.
 
 ## Use it
@@ -47,9 +47,9 @@ settings: `entity`, `group` (default: the experiment ID), `name` (default: metho
 trial in a sweep), `tags`, `job_type` (default `trial` in a sweep). Each run's version folder gets a
 `wandb.json` with the W&B run's ID, URL and mode.
 
-The **Weights & Biases** panel:
+The **Weights & Biases** panel is the W&B site. Sign in there as in a browser; the panel remembers it.
+It opens `wandb.ai`, or the server `WANDB_BASE_URL` names.
 
-- **Sign in…** checks an API key with W&B, which saves it in its own netrc entry. Theta stores no key.
-- **Runs** lists the open experiment group's W&B runs. **Open in W&B** opens a run's page. **Sync**
-  uploads an offline run with `wandb sync`, only when you click it, and records its URL. Use
-  `mode: offline` on compute nodes without internet, then sync from the desktop.
+Training uploads with an API key, which is separate from the panel's sign-in. Save it once with
+`theta python -m wandb login`. On compute nodes without internet use `mode: offline`, then upload the
+run with `theta python -m wandb sync <version folder>/wandb/offline-run-*`.
